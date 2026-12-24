@@ -7,6 +7,6 @@ files:
 ignores:
   - server/collab/cli.ts
   - server/collab/diskPictures.ts
-  - server/collab/store.ts
+  - server/collab/sqliteStore.ts
 rule:
   matches: storage-import

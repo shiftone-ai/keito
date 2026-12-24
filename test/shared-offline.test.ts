@@ -2,7 +2,8 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type CollabStore, openStore } from '../server/collab/store';
+import { openSqliteStore } from '../server/collab/sqliteStore';
+import type { CollabStore } from '../server/collab/store';
 import type { DeviceStore } from '../src/collab/kept';
 import type { ProjectSeed } from '../src/collab/model';
 import { allIds } from '../src/model/ids';
@@ -74,7 +75,7 @@ const nodesOf = (doc: Doc) => [...doc.nodes].sort((a, b) => a.id.localeCompare(b
 
 /** Change the server's SQLite file as the administration commands do. */
 function administer(change: (store: CollabStore) => void): void {
-  const store = openStore(join(data, 'keito-collab.sqlite'));
+  const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
   try {
     change(store);
   } finally {

@@ -28,7 +28,7 @@ import { type BoardKind, KIND_ORDER } from '../../src/model/kinds';
 import { diskPictures } from './diskPictures';
 import { pictureStore } from './pictureStore';
 import { collabServer } from './server';
-import { openStore } from './store';
+import { openSqliteStore } from './sqliteStore';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -67,7 +67,7 @@ const folder = resolve(values.data ?? process.env.KEITO_COLLAB_DATA ?? 'collab-d
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 // Windows keeps no such bits: there the folder's ACL is the administrator's to set.
 if (process.platform !== 'win32' && statSync(folder).mode & 0o077) fail(`データのフォルダを、ほかのユーザーも開けます: ${folder}\n持ち主だけが開けるようにしてから実行してください: chmod 700 ${folder}`);
-const store = openStore(join(folder, 'keito-collab.sqlite'));
+const store = openSqliteStore(join(folder, 'keito-collab.sqlite'));
 const [command, arg] = positionals;
 
 if (command === 'serve') {
