@@ -1626,11 +1626,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     let carried: Carried | null = null;
     const { pictures } = copied;
     if (pictures && pictures.home !== useStore.getState().collab?.pictures.home && copied.nodes.some(pictureOf)) {
-      const current = scope();
-      const board = useStore.getState().doc.id;
-      carried = await carryPictures(copied.nodes, pictures, storeImage);
+      const current = boardScope();
+      const here = (): boolean => current() && !useStore.getState().viewing;
+      // Checked before each is kept too: the board on screen by then would be given pictures it has no use for.
+      carried = await carryPictures(copied.nodes, pictures, async (dataUrl) => (here() ? storeImage(dataUrl) : dataUrl));
       if (!active()) return;
-      if (!current() || useStore.getState().doc.id !== board || useStore.getState().viewing) return say('ボードを切り替えたため、貼り付けを取りやめました');
+      if (!here()) return say('ボードを切り替えたため、貼り付けを取りやめました');
     }
     const s = useStore.getState();
     const offset = pasteShift(copied.nodes, s.view);
@@ -1672,12 +1673,14 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     [copied.nodes, copied.edges] = [nodes, edges];
   }
 
-  /** Copy the whole board on screen into a new one of this machine, and open that. */
+  /** Copy the whole board on screen into a new one of this machine, and open that; called off once the board is left for another. */
   async function duplicateBoard(): Promise<void> {
+    const current = boardScope();
     const { doc, collab, newBoard } = useStore.getState();
     const whole = await inlineImages(doc);
     const carried = collab && (await carryPictures(whole.nodes, collab.pictures));
     if (!active()) return;
+    if (!current()) return say('ボードを切り替えたため、複製を取りやめました');
     newBoard({ ...(carried ? withCarried(whole, carried) : whole), id: randomId(), meta: { ...doc.meta, title: `${doc.meta.title} のコピー` } });
     if (carried?.lost.size) void tell(`画像 ${carried.lost.size} 枚を、複製したボードに入れられませんでした。\n${lostWhy(carried)}`);
   }

@@ -120,10 +120,9 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
       const title = project.title();
       const carried = await carryPictures(boards.flatMap((b) => b.nodes), project.pictures);
       // Asked, not only told: the copy kept on this device, which still refers to them, goes with this.
-      if (carried.lost.size) {
-        if (closed) return host.say('ボードを切り替えたため、手元のボードへのコピーを取りやめました');
-        if (!(await ask(`画像 ${carried.lost.size} 枚を読めません。\n${lostWhy(carried)}\n\nこの画像を除いて、手元のボードにコピーしますか？\nコピーすると、この端末に残っている共有案件の写しは消えます。`))) return;
-      }
+      if (!closed && carried.lost.size && !(await ask(`画像 ${carried.lost.size} 枚を読めません。\n${lostWhy(carried)}\n\nこの画像を除いて、手元のボードにコピーしますか？\nコピーすると、この端末に残っている共有案件の写しは消えます。`))) return;
+      // Left as it is, its copy on this device too: the user has turned to another board.
+      if (closed) return host.say('ボードを切り替えたため、手元のボードへのコピーを取りやめました');
       const ids = await host.keepLocally(boards.map((b) => withCarried(b, carried)), `${title} のコピー`);
       if (!ids) return;
       leaving = true;
