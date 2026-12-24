@@ -1,9 +1,8 @@
 import { pinLabel } from '../../model/comments';
 import { deviceRows, legendRows } from '../../model/legend';
 import { deviceTint } from '../../model/signals';
-import { readImageFile } from '../../platform/storage';
-import { tell } from '../../platform/io';
-import { storeImage, useStore, useTakes } from '../../model/store';
+import { replaceImage } from '../../canvas/Canvas';
+import { useStore, useTakes } from '../../model/store';
 import { type Node, type ShapeKind, type StickyNode } from '../../model/types';
 import { FILLS, FillPreview, SHAPES, sizesFor } from '../icons';
 import { useBurst } from '../burst';
@@ -120,17 +119,9 @@ export function NodePanel({ n }: { n: Node }) {
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*,.svg';
-      input.onchange = async () => {
+      input.onchange = () => {
         const f = input.files?.[0];
-        if (!f) return;
-        try {
-          const img = await readImageFile(f);
-          // Keep the width the picture already has on the board; follow the new proportions. Its name
-          // stays where a name is not set whole (a shared board): a new one would have the whole change refused.
-          patch({ src: await storeImage(img.src), ...(takes('rewriting') ? { text: img.name } : {}), h: Math.round((n.w * img.h) / img.w) }, true);
-        } catch (e) {
-          void tell(e instanceof Error ? e.message : String(e));
-        }
+        if (f) void replaceImage(n.id, f);
       };
       input.click();
     };

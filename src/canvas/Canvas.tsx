@@ -174,13 +174,23 @@ function dropBox(p: Pt): void {
   casual = insertNode('rect', p);
 }
 
+/** Whether the board on screen still takes the picture being read for it: not left for another, nor an older state of it opened in its place. */
+function pictureScope(): () => boolean {
+  const current = boardScope();
+  return () => current() && !st().viewing;
+}
+
+/** Tell the user why a picture was called off (see pictureScope). */
+const sayCalledOff = (what: string): void => say(`${st().viewing ? '履歴の表示中の' : 'ボードが切り替わった'}ため、${what}を取り消しました`);
+
 /**
  * Embed pictures (PNG / JPEG / GIF / WebP / SVG), side by side around `at` or the view centre. Once
- * the board is left for another, the rest are called off; those already on it stay there.
+ * the board is left for another, or an older state of it is opened, the rest are called off; those
+ * already on it stay there.
  */
 export async function insertImages(files: File[], at?: Pt): Promise<void> {
-  const current = boardScope();
-  const calledOff = (): void => say('ボードが切り替わったため、まだ追加していない画像の追加を取り消しました');
+  const current = pictureScope();
+  const calledOff = (): void => sayCalledOff('まだ追加していない画像の追加');
   const p = at ?? viewCenter();
   const ids: string[] = [];
   let x = p.x;
@@ -205,6 +215,26 @@ export async function insertImages(files: File[], at?: Pt): Promise<void> {
   if (ids.length) {
     st().select(ids);
     st().setTool('select');
+  }
+}
+
+/** Put another picture in the place of the one on image node `id`; called off as adding one is (see insertImages). */
+export async function replaceImage(id: string, file: File): Promise<void> {
+  const current = pictureScope();
+  const calledOff = (): void => sayCalledOff('画像の差し替え');
+  try {
+    const img = await readImageFile(file);
+    if (!current()) return calledOff();
+    const src = await storeImage(img.src);
+    if (!current()) return calledOff();
+    const n = st().doc.nodes.find((x) => x.id === id);
+    if (n?.type !== 'image') return;
+    // Keep the width the picture already has on the board; follow the new proportions. Its name
+    // stays where a name is not set whole (a shared board): a new one would have the whole change refused.
+    st().updateNode(id, { src, ...(takesIn(st())('rewriting') ? { text: img.name } : {}), h: Math.round((n.w * img.h) / img.w) });
+  } catch (e) {
+    if (!current()) return calledOff();
+    void tell(e instanceof Error ? e.message : String(e));
   }
 }
 
