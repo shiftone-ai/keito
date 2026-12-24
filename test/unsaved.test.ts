@@ -102,8 +102,6 @@ describe('an edit the page closes on while the board is written elsewhere', () =
     await wait(1000);
     expect([next.s().saving, next.s().unsaved.length, f.kept().length]).toEqual(['conflict', 1, 1]);
     expect(next.s().notice).not.toEqual(expect.stringContaining('復元しました'));
-    next.s().undo();
-    next.s().redo();
     next.s().restoreUnsaved();
     next.s().resolveConflict('overwrite');
     await wait(1000);

@@ -292,8 +292,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let viewRequest = 0;
   let operation: EditOperation | null = null;
   const operations = new Set<(event: OperationEvent) => void>();
-  /** The one of `unsaved` last made to the board on screen, and the undo step that takes it back, or once undone the step that redoes it. */
-  let brought: { kept: Unsaved; step: Doc | undefined; undone?: Doc; leftOut: boolean } | null = null;
+  /** The one of `unsaved` last made to the board on screen, and the undo step that takes it back. */
+  let brought: { kept: Unsaved; step: Doc | undefined; leftOut: boolean } | null = null;
   /** Whether `kept` is on the board already, not undone since. */
   const isBrought = (kept: Unsaved | undefined): boolean => !!brought?.step && brought.kept === kept && useStore.getState().past.includes(brought.step);
 
@@ -392,17 +392,13 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       undo: () => {
         if (get().viewing) return;
         commitOperation();
-        const had = isBrought(brought?.kept);
         target.edits.undo();
-        if (brought && had && !isBrought(brought.kept)) brought.undone = get().future[0];
         target.local?.reconcile();
       },
       redo: () => {
         if (get().viewing) return;
         commitOperation();
-        const again = !!brought?.undone && brought.undone === get().future[0];
         target.edits.redo();
-        if (brought && again) brought.step = get().past.at(-1);
         target.local?.reconcile();
       },
       select: (selection) => set({ selection }),
