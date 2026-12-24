@@ -1,4 +1,5 @@
 import type { DeviceStore, KeptProject } from '../collab/kept';
+import { isRole } from '../collab/protocol';
 import { refusalOf } from '../collab/refusals';
 
 const DATABASE = 'keito-collab';
@@ -9,7 +10,7 @@ function copyOf(value: unknown): KeptProject | null {
   const v = value as Partial<KeptProject> | undefined;
   if (!(v?.state instanceof Uint8Array) || typeof v.editable !== 'boolean' || !(v.pending instanceof Map)) return null;
   const pending = new Map([...v.pending].filter(([op, update]) => typeof op === 'string' && update instanceof Uint8Array));
-  return { state: v.state, pending, editable: v.editable, ...(typeof v.refusal === 'string' ? { refusal: refusalOf(v.refusal) } : {}) };
+  return { state: v.state, pending, editable: v.editable, ...(isRole(v.role) ? { role: v.role } : {}), ...(typeof v.refusal === 'string' ? { refusal: refusalOf(v.refusal) } : {}) };
 }
 
 const result = <T>(request: IDBRequest<T>): Promise<T> =>
