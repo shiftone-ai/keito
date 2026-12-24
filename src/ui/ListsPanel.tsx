@@ -4,14 +4,18 @@ import { type CellEdit, TABLES, type Table, bands, clearOrder, dragIn, editCell,
 import { lookingOnly } from '../collab/role';
 import { kindOf } from '../model/kinds';
 import { allSignals, groupSignals } from '../model/signals';
+import { runsOnOf } from '../model/shared';
 import { reveal, shownDoc, useStore, useTakes } from '../model/store';
 import { openExport } from './ExportPanel';
+import { useProject } from './Shared';
 import { ICON } from './icons';
 import { composing } from './keys';
 import { copyText, linkClick } from '../platform/io';
 
 /** Cells of text typed by hand (names, notes, labels): filled only where the board takes them written whole (see EditKind). */
 const TYPED = new Set(['text', 'note', 'label']);
+
+const HOST_FIELDS = new Set(['host', 'ip']);
 
 export function ListsPanel() {
   const doc = useStore(shownDoc);
@@ -24,6 +28,8 @@ export function ListsPanel() {
   const [editing, setEditing] = useState<{ row: number; col: number } | null>(null);
   // A row being dragged by its handle, and the place it would take if let go now.
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
+  const entries = useProject();
+  const hosted = useMemo(() => new Set(doc.nodes.filter((n) => n.type === 'device' && runsOnOf(n, doc.kind, entries)).map((n) => n.id)), [doc, entries]);
   // The lists this kind of board has (a software board: its communication, its hosts, its checks).
   const keys = kindOf(doc).lists;
   const tables = useMemo<Table[]>(() => keys.map((k) => TABLES[k].make(doc)), [doc, keys]);
@@ -34,6 +40,7 @@ export function ListsPanel() {
   const cellEdit = (row: number, col: number): CellEdit | null => {
     if (looking) return null;
     const edit = editable(t, row, col);
+    if (edit && HOST_FIELDS.has(edit.field) && t.refs[row].some((id) => hosted.has(id))) return null;
     return edit && (takes('rewriting') || !TYPED.has(edit.field)) ? edit : null;
   };
   /** The name the table's order by hand is kept under (see Table.reorder); none on a board only looked at, whose rows stay as they are. */
