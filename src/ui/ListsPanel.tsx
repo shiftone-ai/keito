@@ -25,8 +25,9 @@ export function ListsPanel() {
   const [tab, setTab] = useState(0);
   // The cell being edited in place, by its row and column in the table on show.
   const [copied, setCopied] = useState(false);
-  const [editing, setEditing] = useState<{ row: number; col: number; docWhileOpen?: Doc } | null>(null);
-  const doc = !looking && editing?.docWhileOpen?.id === board.id ? editing.docWhileOpen : board;
+  const [editing, setEditing] = useState<{ board: string; row: number; col: number; docWhileOpen?: Doc } | null>(null);
+  if (editing && editing.board !== board.id) setEditing(null);
+  const doc = (!looking && editing?.docWhileOpen) || board;
   // A row being dragged by its handle, and the place it would take if let go now.
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
   const entries = useProject();
@@ -52,9 +53,9 @@ export function ListsPanel() {
     const table = TABLES[keys[at]].make(now);
     const row = table.refs.findIndex((ids) => ids.includes(id));
     const edit = row < 0 ? null : cellEdit(row, col, table, now);
-    setEditing(edit && { row, col, docWhileOpen: isCellField(edit.field) ? now : undefined });
+    setEditing(edit && { board: now.id, row, col, docWhileOpen: isCellField(edit.field) ? now : undefined });
   };
-  const open = (row: number, col: number): void => (writtenWhole ? setEditing({ row, col }) : openShared(t.refs[row][0], col));
+  const open = (row: number, col: number): void => (writtenWhole ? setEditing({ board: board.id, row, col }) : openShared(t.refs[row][0], col));
   /** The name the table's order by hand is kept under (see Table.reorder); none on a board only looked at, whose rows stay as they are. */
   const reorder = looking ? undefined : t.reorder;
   // The rows in the order they are shown: while a row is dragged, already where it would go.

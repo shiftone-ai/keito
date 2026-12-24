@@ -261,6 +261,27 @@ test('a name and a note filled in the equipment list go to every device of the r
   expect([...a.errors, ...b.errors]).toEqual([]);
 });
 
+test('a cell being filled in closes when the other browser deletes its board, and what was typed goes to no other board', async ({ browser }) => {
+  const [a, b] = await Promise.all([openLink(browser), openLink(browser)]);
+  await putDevice(a, 'PC', 0, -200);
+  await a.locator('.board-tab.add').click();
+  await a.locator('.new-board .kind-card', { hasText: 'システム図' }).click();
+  await a.locator('.new-board input').fill('控室');
+  await a.locator('.new-board button', { hasText: '追加する' }).click();
+  await expect(tab(a, '控室')).toHaveClass(/\bon\b/);
+  await putDevice(a, 'PC', 0, -200);
+  await openList(a, '機材リスト');
+  await (await cell(a, 0, '名称')).click();
+  await a.keyboard.type('控室PC');
+
+  await tab(b, '控室').click();
+  await b.locator('.topbar button', { hasText: 'ボードを削除' }).click();
+  await expect(tab(a, '配置')).toHaveClass(/\bon\b/);
+  await expect(a.locator('.lists td input')).toHaveCount(0);
+  await expect(await cell(a, 0, '名称')).toHaveText('PC');
+  expect([...a.errors, ...b.errors]).toEqual([]);
+});
+
 test('a cable’s label and note typed in the inspector by two browsers are on the board and in the cable list of both, and a legend takes its heading and the name of the cable’s row', async ({ browser }) => {
   const [a, b] = await Promise.all([openLink(browser), openLink(browser)]);
   await putDevice(a, 'PC', -250, 120);
