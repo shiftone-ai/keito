@@ -41,6 +41,8 @@ export interface BoardNews {
 export interface Backend {
   /** Where boards are kept: in files on this machine, or in this browser. */
   mode: 'server' | 'local';
+  /** The folder boards are kept in, where the user may change it (the desktop app). */
+  folder?: string;
   /** Whether pictures are kept apart from the board, in its folder (else inside the board). */
   assets: boolean;
   /** Hear of boards written elsewhere (the command line, another window); returns how to stop. */
@@ -188,6 +190,42 @@ function setRoomy(k: string, value: string): void {
       if (!isQuotaError(e) || !freeRoom()) throw e;
     }
   }
+}
+
+/** A board as a page closed on it, not known to be saved, and as last saved before that: what was changed here is told from the two. */
+export interface Unsaved {
+  /** The page that kept it. */
+  page: string;
+  /** When it closed (ISO). */
+  at: string;
+  doc: Doc;
+  base: Doc;
+}
+
+/** Edits pages closed on: keito:unsaved:<folder>:<board id>:<page>, each page's its own. A copy of the board in another folder is another board. */
+const unsavedKey = (page: string, id: string, folder = ''): string => `keito:unsaved:${encodeURIComponent(folder)}:${id}:${page}`;
+
+/** Keep in this browser what a page closes on, in place of what that page kept of the board before; throws when there is no room, nothing else making way unasked. */
+export const keepUnsaved = (kept: Unsaved, folder: string | undefined): void => localStorage.setItem(unsavedKey(kept.page, kept.doc.id, folder), JSON.stringify(kept));
+
+/** Let go of what a page kept of a board. */
+export const dropUnsaved = (page: string, id: string, folder: string | undefined): void => localStorage.removeItem(unsavedKey(page, id, folder));
+
+/** What pages kept of a board, the earliest first. */
+export function unsavedOf(id: string, folder: string | undefined): Unsaved[] {
+  const prefix = unsavedKey('', id, folder);
+  const read = (k: string): Unsaved | null => {
+    try {
+      const v = JSON.parse(localStorage.getItem(k) ?? 'null');
+      const [doc, base] = [readBoard(v?.doc), readBoard(v?.base)];
+      return doc && base ? { page: k.slice(prefix.length), at: String(v.at), doc, base } : null;
+    } catch {
+      return null;
+    }
+  };
+  return Object.keys(localStorage)
+    .flatMap((k) => (k.startsWith(prefix) ? (read(k) ?? []) : []))
+    .sort((a, b) => a.at.localeCompare(b.at));
 }
 
 /** Boards kept in this browser — the fallback store, and what gets migrated to disk. */

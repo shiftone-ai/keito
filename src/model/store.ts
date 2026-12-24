@@ -17,7 +17,7 @@ import { localSaving } from './saving';
 import type { StoreAction, Target } from './target';
 import type { TextAt, TextSession } from './target';
 import { create } from 'zustand';
-import { type Backend, type BoardInfo, Conflict, Gone, type TrashedBoard, connect, externalize, inlineImages, localBoards } from '../platform/storage';
+import { type Backend, type BoardInfo, Conflict, Gone, type TrashedBoard, type Unsaved, connect, dropUnsaved, externalize, inlineImages, localBoards, unsavedOf } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
 import { browserDevice } from '../platform/indexeddb';
 import { browserPictures } from '../platform/pictureDevice';
@@ -33,6 +33,7 @@ import { registerSignals } from './signals';
 import { type Entry, type SharedEdit, type ShareNode, alikeButShared, canShare, catalog, lacks, leading, newKey, pull, stamp, takeFrom, takeNews, withSharedNow } from './shared';
 import { type Doc, type Edge, type Node, type Rect, type Revision, type UserPreset, emptyMeta } from './types';
 import type { Pt } from './types';
+import { broughtBack, wasSaved } from './unsaved';
 
 /** A board of this machine takes every edit. */
 const takesAll = (): boolean => true;
@@ -126,6 +127,8 @@ export interface State {
   future: Doc[];
   /** The undo steps left by reading in the version written elsewhere (see resolveConflict): what was changed here, on that version. The first of `past`, unless undone since. */
   reloaded: Doc[];
+  /** Edits earlier pages closed on that were not saved, of the board on screen: each waits for the user to bring it back or let it go. */
+  unsaved: Unsaved[];
   boards: BoardInfo[];
   selection: string[];
   /** What a search on the board found: shown as it is while the rest fades; null when not searching. */
@@ -193,6 +196,10 @@ export interface State {
   renameProject(from: string, to: string): void;
   /** Settle a conflict: take the board as it is on disk, or write this page's version over it. */
   resolveConflict(choice: 'reload' | 'overwrite'): void;
+  /** Make the first of `unsaved` to the board as it is now, one step to undo; it is let go of once saved, unless a line of it has nowhere to go. Asked again before that, it is only saved. */
+  restoreUnsaved(): void;
+  /** Let go of the first of `unsaved`. */
+  discardUnsaved(): void;
   /** Keep the board as it stands now in its history under a name, for good. */
   nameState(name: string): void;
   /** Give a state in the history a name (kept for good), or take it away (empty: it may thin out). */
@@ -285,6 +292,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let viewRequest = 0;
   let operation: EditOperation | null = null;
   const operations = new Set<(event: OperationEvent) => void>();
+  /** The one of `unsaved` last made to the board on screen, and the undo step that takes it back. */
+  let brought: { kept: Unsaved; step: Doc | undefined; leftOut: boolean } | null = null;
+  /** Whether `kept` is on the board already, not undone since. */
+  const isBrought = (kept: Unsaved | undefined): boolean => !!brought?.step && brought.kept === kept && useStore.getState().past.includes(brought.step);
 
   function onOperation(listener: (event: OperationEvent) => void): () => void {
     operations.add(listener);
@@ -326,6 +337,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       past: [],
       future: [],
       reloaded: [],
+      unsaved: [],
       boards: [],
       selection: [],
       found: null,
@@ -577,6 +589,25 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           clearTimeout(projectTimer);
           await target.local?.readProject();
         })),
+      restoreUnsaved: () => {
+        const [first] = get().unsaved;
+        if (!first || get().viewing) return;
+        void inStore(async () => {
+          if (!isBrought(first)) {
+            const { doc, leftOut } = broughtBack(first, get().doc);
+            get().mutate(() => doc);
+            brought = { kept: first, step: get().past.at(-1), leftOut };
+          }
+          if (brought?.leftOut) say('接続先が削除されているケーブルは復元できませんでした');
+          await save.flush();
+        });
+      },
+      discardUnsaved: () => {
+        const [first, ...rest] = get().unsaved;
+        if (!first) return;
+        dropUnsaved(first.page, first.doc.id, backend?.folder);
+        set({ unsaved: rest });
+      },
       resolveConflict: (choice) =>
         void inStore(async (b, current) => {
           if (choice === 'overwrite') insist();
@@ -605,6 +636,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           unsent.clear();
           letGo++;
           adopt(shown, () => set({ doc: shown, past: steps, future: [], reloaded: steps, selection: selectedOn(shown), saving: 'saved' }));
+          lookForUnsaved();
           void readProject();
         }),
       linkTo: (nodeId, to) =>
@@ -961,7 +993,20 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     showAddress(doc.id);
     if (back) set({ view: back.view });
     else frame(useStore.getState().fit);
+    lookForUnsaved();
     void readProject();
+  }
+
+  /** Offer what earlier pages closed on and could not save of the board just read; what was saved after all is let go. */
+  function lookForUnsaved(): void {
+    if (!options.page || backend?.mode !== 'server') return;
+    const { doc } = useStore.getState();
+    const unsaved = unsavedOf(doc.id, backend.folder).filter((kept) => {
+      const saved = wasSaved(kept, doc);
+      if (saved) dropUnsaved(kept.page, doc.id, backend?.folder);
+      return !saved;
+    });
+    set({ unsaved });
   }
 
   /**
@@ -1225,6 +1270,16 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   });
 
   subscribe((s, prev) => target.local?.changed(s, prev));
+
+  // What was brought back is let go of only once the store has it, however long that takes.
+  subscribe((s) => {
+    if (!brought || brought.leftOut || s.saving !== 'saved' || s.doc !== save.stored() || !isBrought(s.unsaved[0])) return;
+    const { kept } = brought;
+    brought = null;
+    dropUnsaved(kept.page, kept.doc.id, backend?.folder);
+    set({ unsaved: s.unsaved.filter((x) => x !== kept) });
+    say('保存されていなかった変更を復元しました（⌘Z で戻せます）');
+  });
 
   /** What follows in this machine's store from a change on screen. */
   function changed(s: State, prev: State): void {
@@ -1667,6 +1722,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const past = again ? s.past.map((d) => mineOnto(s.doc, d, shown)) : news(s.past);
       set({ doc: shown, selection: selectedOn(shown), past, future: news(s.future), reloaded: again ? past : news(s.reloaded), saving: 'saved' });
     });
+    lookForUnsaved();
     reconcile();
   }
 

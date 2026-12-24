@@ -1,5 +1,7 @@
 import { ask, tell } from '../platform/io';
-import { type Backend, type BoardInfo, Conflict, Gone } from '../platform/storage';
+import { type Backend, type BoardInfo, Conflict, Gone, dropUnsaved, keepUnsaved, newWriter } from '../platform/storage';
+import { fingerprint } from './history';
+import { fitLegends } from './legend';
 import type { State } from './store';
 import type { Saving } from './target';
 import type { Doc } from './types';
@@ -77,21 +79,39 @@ export function localSaving(host: SavingHost): LocalSaving {
   let writing: Promise<void> = Promise.resolve();
   /** Writes sent and not yet answered. */
   let inFlight = 0;
+  /** The last of those writes: the same doc is not written once more after it. */
+  let last: { doc: Doc; done: Promise<void> } | null = null;
+  /** This page, by which it knows what it kept in the browser from what others did. */
+  const page = newWriter();
+  /** The board this page kept in the browser as it was closing. */
+  let kept: string | null = null;
   let retryTimer = 0;
   let retries = 0;
 
   function setStored(doc: Doc): void {
     stored = doc;
     storedAt = host.backend()?.serialOf?.(doc.id);
+    if (host.get().doc === doc) letGo();
+  }
+
+  /** What this page kept is saved, or the user has let it go: only a page closed for good leaves it to the next. */
+  function letGo(): void {
+    if (kept) dropUnsaved(page, kept, host.backend()?.folder);
+    kept = null;
   }
 
   function persist(doc: Doc): Promise<void> {
+    if (last?.doc === doc) return last.done;
     const b = host.backend();
     const current = host.scope();
     inFlight++;
-    const next = writing.then(() => b && current() ? write(b, doc, current) : undefined).finally(() => inFlight--);
-    writing = next.catch(() => {});
-    return next;
+    const done = writing.then(() => b && current() ? write(b, doc, current) : undefined).finally(() => {
+      inFlight--;
+      if (last?.done === done) last = null;
+    });
+    last = { doc, done };
+    writing = done.catch(() => {});
+    return done;
   }
 
   /**
@@ -144,6 +164,7 @@ export function localSaving(host: SavingHost): LocalSaving {
   async function saveNow(): Promise<void> {
     const current = host.scope();
     clearTimeout(retryTimer);
+    clearTimeout(timer);
     retries = 0;
     const s = host.get();
     const pending = s.doc !== stored;
@@ -214,10 +235,25 @@ export function localSaving(host: SavingHost): LocalSaving {
     return true;
   }
 
+  /** Whether the write made as the page goes is taken is never heard: what it carries is kept in the browser too. */
+  function keep(doc: Doc): void {
+    const base = stored && fitLegends(stored);
+    if (!base || fingerprint(base) === fingerprint(doc) || host.onlyTaken(doc)) return letGo();
+    try {
+      keepUnsaved({ page, at: new Date().toISOString(), doc, base }, host.backend()?.folder);
+      kept = doc.id;
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
   function exit(): void {
     const doc = unsaved();
     const b = host.backend();
-    if (!doc || !b || ['conflict', 'gone'].includes(host.get().saving)) return;
+    if (!doc) letGo();
+    if (!doc || !b) return;
+    if (b.mode === 'server') keep(doc);
+    if (['conflict', 'gone'].includes(host.get().saving)) return;
     b.exitSave(doc, storedAt);
   }
 
@@ -250,6 +286,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     setStored,
     storedAt: () => storedAt,
     reset(doc) {
+      letGo();
       setStored(doc);
       retries = 0;
       stop();

@@ -107,7 +107,10 @@ function pinned(mine: Doc, theirs: Doc, merged: Doc): Doc {
  * elsewhere meanwhile. A line one of whose ends (its device, or the port there) is gone is left
  * out. The history is theirs.
  */
-export function mineOnto(base: Doc, changed: Doc, theirs: Doc): Doc {
+export const mineOnto = (base: Doc, changed: Doc, theirs: Doc): Doc => mineMerged(base, changed, theirs).doc;
+
+/** As `mineOnto`, and whether a line added or changed here was left out. */
+export function mineMerged(base: Doc, changed: Doc, theirs: Doc): { doc: Doc; leftOut: boolean } {
   const mine = apart(base, changed, theirs);
   const part = (d: Doc, k: 'meta' | 'signalColors' | 'listOrder'): Fields => (d[k] ?? {}) as Fields;
   const merged = fields(base as unknown as Fields, mine as unknown as Fields, theirs as unknown as Fields) as unknown as Doc;
@@ -119,5 +122,9 @@ export function mineOnto(base: Doc, changed: Doc, theirs: Doc): Doc {
   const ids = allIds(next);
   const had = new Set([base, mine, theirs].flatMap((d) => [...allIds(d)]));
   const there = ({ node, port }: EdgeEnd): boolean => ids.has(node) && (!port || ids.has(`${node}/${port}`) || !had.has(`${node}/${port}`));
-  return fitLegends(pinned(mine, theirs, { ...next, edges: next.edges.filter((e) => there(e.from) && there(e.to)) }));
+  const edges = next.edges.filter((e) => there(e.from) && there(e.to));
+  const [was, left] = [new Map(base.edges.map((e) => [e.id, e])), new Set(edges.map((e) => e.id))];
+  const here = new Map(mine.edges.map((e) => [e.id, e]));
+  const leftOut = next.edges.some((e) => !left.has(e.id) && here.has(e.id) && !same(was.get(e.id), here.get(e.id)));
+  return { doc: fitLegends(pinned(mine, theirs, { ...next, edges })), leftOut };
 }

@@ -188,7 +188,7 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     draft = noEdit();
     unshare();
     unshare = next ? shareIds(next) : () => {};
-    host.set({ doc: view(), viewing: null, past: [], future: [], reloaded: [], selection: [], editing: null, others: otherBoards([]), placing: null, tool: 'select', ...status() });
+    host.set({ doc: view(), viewing: null, past: [], future: [], reloaded: [], unsaved: [], selection: [], editing: null, others: otherBoards([]), placing: null, tool: 'select', ...status() });
     peers.board(next);
   }
 

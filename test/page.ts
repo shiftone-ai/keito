@@ -24,7 +24,12 @@ export function stubPage({ realTimers = false } = {}): { listeners: Record<strin
   });
   // No canvas to measure text on: sizes are worked out as without a page.
   vi.stubGlobal('document', { getElementById: () => null, addEventListener: () => {}, visibilityState: 'visible', createElement: () => ({ getContext: () => null }) });
-  vi.stubGlobal('localStorage', { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) });
+  const calls = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) };
+  // Object.keys(localStorage) lists what it holds.
+  vi.stubGlobal('localStorage', new Proxy(calls, {
+    ownKeys: () => [...Object.keys(calls), ...storage.keys()],
+    getOwnPropertyDescriptor: (_, k) => ({ value: undefined, enumerable: storage.has(String(k)), configurable: true, writable: true }),
+  }));
   vi.stubGlobal('location', { hash: '', pathname: '/', search: '' });
   vi.stubGlobal('history', { replaceState: () => {} });
   vi.stubGlobal('requestAnimationFrame', () => 0);

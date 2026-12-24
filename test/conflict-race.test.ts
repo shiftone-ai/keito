@@ -51,7 +51,7 @@ describe('a board written elsewhere while other things go on in this window', ()
     };
     const state = session.useStore.getState;
     const edit = (text: string) => state().mutate((d) => ({ ...d, nodes: [device(text)] }));
-    return { backend, box, elsewhere, state, edit, title: (id: string) => box.kept.get(id)!.doc.meta.title, text: (id: string) => (box.kept.get(id)!.doc.nodes[0] as DeviceNode | undefined)?.text };
+    return { backend, box, elsewhere, state, edit, saveNow: session.saveNow, title: (id: string) => box.kept.get(id)!.doc.meta.title, text: (id: string) => (box.kept.get(id)!.doc.nodes[0] as DeviceNode | undefined)?.text };
   }
 
   it('goes on asking, and writes nothing, when something else fails meanwhile', async () => {
@@ -71,6 +71,20 @@ describe('a board written elsewhere while other things go on in this window', ()
     await vi.advanceTimersByTimeAsync(3000);
     expect(w.title('aaa')).toBe('from CLI');
     expect(w.state().saving).toBe('conflict');
+  });
+
+  it('is no conflict when the edit was saved before it, though ⌘S was pressed during the write', async () => {
+    const w = await start(['aaa']);
+    w.edit('here');
+    await vi.advanceTimersByTimeAsync(300);
+    w.box.saveDelay = 100;
+    await vi.advanceTimersByTimeAsync(250);
+    void w.saveNow();
+    await vi.advanceTimersByTimeAsync(60);
+    expect(w.text('aaa')).toBe('here');
+    w.elsewhere('aaa', 'from CLI');
+    await vi.advanceTimersByTimeAsync(500);
+    expect([w.title('aaa'), w.state().saving]).toEqual(['from CLI', 'saved']);
   });
 
   /** bbb on screen, written elsewhere since; a read of it for its project, begun before it was opened, ends after that write. */
