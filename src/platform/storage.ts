@@ -47,8 +47,8 @@ export interface Backend {
   watch?(news: (n: BoardNews) => void): () => void;
   /** Where a picture of a board is shown from (an `asset:` source made into a URL the page can load). */
   assetUrl(boardId: string, src: string): string;
-  /** Whether a board can still be written as the page closes, without asking the user to wait. */
-  fitsExitSave(doc: Doc): boolean;
+  /** Whether a board written as the page closes is sure to be kept: no write made elsewhere can have it refused unseen. */
+  keepsExitSave: boolean;
   /** Write a board as the page closes: no answer is waited for. `base` as for save. */
   exitSave(doc: Doc, base?: number): void;
   list(): Promise<BoardInfo[]>;
@@ -198,7 +198,7 @@ export const local: Backend = {
   assets: false,
   assetUrl: (_boardId, src) => src,
   // Browser storage is written on the spot.
-  fitsExitSave: () => true,
+  keepsExitSave: true,
   exitSave: (doc) => void local.save(doc),
   // Boards listed before projects and kinds were noted in the index get them from the board itself.
   list: async () =>
@@ -311,7 +311,7 @@ function serverBackend(): Backend {
       return () => events.close();
     },
     assetUrl: (boardId, src) => (src.startsWith('asset:') ? `${API}/${boardId}/assets/${src.slice(6)}` : src),
-    fitsExitSave: (doc) => bytes(JSON.stringify(doc)) <= KEEPALIVE_LIMIT,
+    keepsExitSave: false,
     exitSave(doc, base) {
       // keepalive lets the request outlive the page; made on the version this page read, so never
       // over a change made elsewhere meanwhile.

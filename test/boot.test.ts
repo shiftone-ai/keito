@@ -16,7 +16,7 @@ describe('starting on a folder whose boards cannot be read', () => {
       mode: 'server',
       assets: false,
       assetUrl: (_: string, src: string) => src,
-      fitsExitSave: () => true,
+      keepsExitSave: true,
       exitSave: () => {},
       list: async () => [{ id: 'mine', title: 'わたしのボード', updated: 0 }],
       load: async () => {

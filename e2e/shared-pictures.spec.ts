@@ -233,6 +233,7 @@ test('a picture of a shared board is shown on the board duplicated from it, and 
   await a.keyboard.press('ControlOrMeta+v');
   await expect.poll(() => widthsFromFolder(a)).toEqual([240, 240]);
   await expect(placeholder(a)).toHaveCount(0);
+  await expect(a.locator('.save-state')).toHaveText('フォルダに保存済み');
   await a.reload();
   await expect.poll(() => widthsFromFolder(a)).toEqual([240, 240]);
 });

@@ -11,6 +11,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('closing the page right after an edit', () => {
+  it('asks first when the board was written elsewhere and its news has not come', async () => {
+    const { createEditSession } = await import('../src/model/store');
+    const session = createEditSession({ page: true });
+    const board = blank('aaa');
+    const answers: Record<string, unknown> = {
+      '/api/boards': [{ id: 'aaa', title: '', updated: 0 }],
+      '/api/boards/aaa': { ...board, serial: 1 },
+      '/api/presets': [],
+    };
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
+      init?.method === 'PUT' && url === '/api/boards/aaa' ? Response.json({ serial: 2 }, { status: 409 }) : Response.json(answers[url] ?? {}));
+    try {
+      await session.boot();
+      session.useStore.getState().mutate((d) => ({ ...d, nodes: [makeNode('rect', 0, 0, new Set())] }));
+      const close = { preventDefault: vi.fn(), returnValue: undefined };
+      page.listeners.beforeunload(close);
+      expect(close.preventDefault).toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(session.useStore.getState().saving).toBe('conflict');
+    } finally {
+      session.dispose();
+    }
+  });
+});
+
 describe('independent edit sessions', () => {
   it('continues migrating boards when an embedded image cannot be stored', async () => {
     const { createEditSession } = await import('../src/model/store');
