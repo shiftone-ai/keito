@@ -144,6 +144,23 @@ describe('undoing after the version written elsewhere was read in', () => {
     expect([pc(file)?.x, file.meta.title]).toEqual([5, 'two']);
   });
 
+  it('still brings back the edits of two versions read in, after the board was written elsewhere once more', async () => {
+    const w = await reloaded(await start(own()), moved, titled('one'));
+    await reloaded(w, (w) => w.s().updateNode('n2', { x: 7 }), titled('two'));
+    w.elsewhere('aaa', titled('three'));
+    await wait(1000);
+    const second = await undone(w);
+    expect([at(second, 'n2')?.x, second.meta.title]).toEqual([7, 'three']);
+    const first = await undone(w);
+    expect([pc(first)?.x, first.meta.title]).toEqual([5, 'three']);
+  });
+
+  it('has the signal types added on both sides of a board that had none', async () => {
+    const add = (id: string) => (d: Doc): Doc => ({ ...d, signals: [{ id, label: id, prefix: 'S', color: '#111111' }] });
+    const w = await reloaded(await start(own()), (w) => w.s().mutate(add('mine')), add('theirs'));
+    expect((await undone(w)).signals?.map((x) => x.id).sort()).toEqual(['mine', 'theirs']);
+  });
+
   it('can be redone', async () => {
     const w = await reloaded(await start(own()), moved, titled('elsewhere'));
     await undone(w);

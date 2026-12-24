@@ -23,7 +23,10 @@ function fields(base: Fields, mine: Fields, theirs: Fields): Fields {
     const [b, m, t] = [base[k], mine[k], theirs[k]];
     if (same(b, m) || theirsStays(k, base, mine, theirs)) continue;
     if (m === undefined) delete next[k];
-    else next[k] = isItems(b) && isItems(m) && isItems(t) ? items(b, m, t) : m;
+    else {
+      const was = b ?? [];
+      next[k] = isItems(was) && isItems(m) && isItems(t) ? items(was, m, t) : m;
+    }
   }
   return next;
 }

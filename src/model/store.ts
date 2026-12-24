@@ -597,9 +597,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           // What was changed on this page (during the read included) stays one undo away, on the version read in: it never takes back what was changed there.
           const { doc: here, past } = get();
           const steps = fingerprint(here) === fingerprint(base) ? [] : [mineOnto(base, here, shown)];
-          // So does what was changed before an earlier one was read in, if not undone since.
-          if (past[0] && past[0] === reloaded) steps.unshift(mineOnto(base, past[0], shown));
-          reloaded = steps[0] ?? null;
+          // So does what was changed before earlier ones were read in, if not undone since.
+          steps.unshift(...stillReloaded(past).map((d) => mineOnto(base, d, shown)));
+          reloaded = steps;
           unsent.clear();
           letGo++;
           adopt(shown, () => set({ doc: shown, past: steps, future: [], selection: selectedOn(shown), saving: 'saved' }));
@@ -1253,8 +1253,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let letGo = 0;
   /** The board as it is after taking in from the others alone: unsaved, but with no edit of the user's in it. */
   let taken: Doc | null = null;
-  /** The undo step left by reading in the version written elsewhere (see resolveConflict): what was changed here, on that version. */
-  let reloaded: Doc | null = null;
+  /** The undo steps left by reading in the version written elsewhere (see resolveConflict): what was changed here, on that version. */
+  let reloaded: Doc[] = [];
+  /** Those of them still the first undo steps of the board. */
+  const stillReloaded = (past: Doc[]): Doc[] => reloaded.filter((d, i) => past[i] === d);
   let sharingNow = false;
   /** Changes made by sharing itself (taking in, linking): no edit of the shared particulars. */
   function sharing(fn: () => void): void {
@@ -1373,7 +1375,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const doc = fitLegends(next);
     const fix = (d: Doc): Doc => takeNews(d, s.doc, doc);
     const past = s.past.map(fix);
-    if (reloaded && s.past[0] === reloaded) reloaded = past[0];
+    reloaded = past.slice(0, stillReloaded(s.past).length);
     const put = () => sharing(() => set({ doc, past, future: s.future.map(fix) }));
     if (s.doc !== save.stored() && s.doc !== taken) return put();
     taken = doc;
@@ -1660,9 +1662,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       // that has nothing new but shared devices, which the history takes in. What was changed here
       // before the last version was read in is made to this one in its turn.
       const steps = (list: Doc[]): Doc[] => (alikeButShared(s.doc, shown) ? list.map((d) => takeNews(d, s.doc, shown)) : []);
-      const again = reloaded && s.past.length === 1 && s.past[0] === reloaded ? [mineOnto(s.doc, reloaded, shown)] : null;
-      const past = again ?? steps(s.past);
-      if (reloaded && s.past[0] === reloaded) reloaded = past[0] ?? null;
+      const left = stillReloaded(s.past);
+      const past = left.length === s.past.length ? left.map((d) => mineOnto(s.doc, d, shown)) : steps(s.past);
+      reloaded = past.slice(0, left.length);
       set({ doc: shown, selection: selectedOn(shown), past, future: steps(s.future), saving: 'saved' });
     });
     reconcile();
