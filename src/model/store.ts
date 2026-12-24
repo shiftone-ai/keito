@@ -502,7 +502,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (active()) set({ presets });
       }),
       renameProject: (from, to) =>
-        void inStore(async (b) => {
+        void inStore((b) => inTurn(async () => {
           const name = to.trim();
           // An older state on screen is never written; the live board must be the one renamed.
           if (!name || name === from || get().viewing) return;
@@ -531,7 +531,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           }
           if (!active()) return;
           if (missed.length) void tell(`次のボードは案件名を変えられませんでした（ほかで更新中など）: ${missed.join('、')}`);
-        }),
+          clearTimeout(projectTimer);
+          await target.local?.readProject();
+        })),
       resolveConflict: (choice) =>
         void inStore(async (b, current) => {
           const mine = get().doc;
@@ -654,6 +656,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const request = { id };
       loading = request;
       try {
+        await othersWritten;
+        if (!current() || loading !== request) return;
         let next: Doc | null = null;
         for (const info of boards) {
           request.id = info.id;
@@ -1041,12 +1045,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /**
    * What goes out before a flush writes the board itself: the state it was opened in into its
-   * history, and the shared things edited here to the project's other boards.
+   * history, and what is being written to other boards (shared things edited here, a project's new name).
    */
   async function beforeFlush(): Promise<void> {
     const current = scope();
     if (keeping) await keeping.catch(() => {});
-    while (current() && (pushTimer !== undefined || pushesInFlight)) await (pushTimer === undefined ? pushing : push());
+    while (current() && (pushTimer !== undefined || othersInFlight)) await (pushTimer === undefined ? othersWritten : push());
   }
 
   /**
@@ -1240,9 +1244,21 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   }
 
   let pushTimer: number | undefined;
-  /** The writes of shared things, one after another: each reads the other boards as the one before left them. */
-  let pushing: Promise<void> = Promise.resolve();
-  let pushesInFlight = 0;
+  /** The latest of the writes to boards not on screen (see inTurn), settled once all sent so far are done. */
+  let othersWritten: Promise<void> = Promise.resolve();
+  let othersInFlight = 0;
+  /**
+   * Run a write to boards not on screen (shared things, a project's new name) once those sent before
+   * it are done: each reads the boards as the one before left them. The board on screen is not left
+   * until they are (see beforeFlush), so none is opened as it was before a write still under way.
+   */
+  function inTurn(write: () => Promise<void>): Promise<void> {
+    othersInFlight++;
+    const done = othersWritten.then(write).finally(() => othersInFlight--);
+    othersWritten = done.catch(() => {});
+    return done;
+  }
+
   function schedulePush(): void {
     clearTimeout(pushTimer);
     pushTimer = window.setTimeout(() => void push(), 800);
@@ -1252,12 +1268,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   function push(): Promise<void> {
     clearTimeout(pushTimer);
     pushTimer = undefined;
-    pushesInFlight++;
-    pushing = pushing
-      .then(pushOut)
-      .catch((e) => console.warn('[keito] shared changes not written', e))
-      .finally(() => pushesInFlight--);
-    return pushing;
+    return inTurn(pushOut).catch((e) => console.warn('[keito] shared changes not written', e));
   }
 
   /** Write the shared things edited here through to the other boards of the project. */
