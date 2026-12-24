@@ -91,20 +91,21 @@ export const deviceName = (d: Pick<DeviceNode, 'text'>): string => d.text.split(
 export const hostName = (d: Pick<DeviceNode, 'text' | 'host'>): string => d.host?.trim() || deviceName(d);
 
 /**
- * A board brought up to date with its project (`entries`, the board's own included): shared nodes
+ * A board brought up to date with its project (`entries`): shared nodes
  * take the particulars that win, software the host of the device it runs on (see `runsOnOf`).
  * Returns the same doc when nothing changed.
  */
 export function pull(doc: Doc, entries: Entry[]): Doc {
   const others = entries.filter((e) => e.board !== doc.id);
+  const project = [...catalog([doc]), ...others];
   let changed = false;
   const nodes = doc.nodes.map((n) => {
     if (!canShare(n)) return n;
     const own: Copy = { board: doc.id, kind: doc.kind, node: n };
     const best = n.shared ? newest([own, ...others], n.shared) : undefined;
     const taken = best && (undatedOnSystem(best) || wins(best, own)) ? takeFrom(n, best.node) : n;
-    const runsOn = runsOnOf(n, doc.kind, entries);
-    const host = runsOn ? deviceOf(entries, runsOn) : undefined;
+    const runsOn = runsOnOf(n, doc.kind, project);
+    const host = runsOn ? deviceOf(project, runsOn) : undefined;
     const next = host ? { ...taken, host: hostName(host), ip: host.ip } : taken;
     if (signature(next) === signature(n) && next.sharedAt === n.sharedAt) return n;
     changed = true;
