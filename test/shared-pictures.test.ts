@@ -26,6 +26,7 @@ const sessions: Session[] = [];
 
 beforeEach(async () => {
   stubPage({ realTimers: true });
+  vi.stubGlobal('FileReader', DataUrlReader);
   ({ data, seed, token } = seedData());
   server = await startServer(data);
 });
@@ -43,6 +44,18 @@ function picture(text: string): { dataUrl: string; bytes: Uint8Array<ArrayBuffer
   return { dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, bytes: new TextEncoder().encode(svg) };
 }
 const nameOf = (bytes: Uint8Array): string => `${createHash('sha256').update(bytes).digest('hex').slice(0, 24)}.svg`;
+
+/** What a page reads a blob as a data URL with; Node has none. */
+class DataUrlReader {
+  result = '';
+  onload = (): void => {};
+  readAsDataURL(blob: Blob): void {
+    void blob.arrayBuffer().then((b) => {
+      this.result = `data:${blob.type};base64,${Buffer.from(b).toString('base64')}`;
+      this.onload();
+    });
+  }
+}
 
 /** What a device keeps of the pictures of shared projects, in memory as a browser holds IndexedDB across reloads. While `failing` is set, every write fails with it. */
 function memoryPictures() {
@@ -127,7 +140,14 @@ async function person(who: string, options: { credential?: string; device?: Retu
   const session = createEditSession({ device: device.store, pictures: pictures.store });
   sessions.push(session);
   const disk = versionedDisk([{ ...blank('local'), meta: { title: 'ローカル', project: '' } }]);
-  await session.boot(disk.backend);
+  /** The pictures in the folders of this machine's boards, by board and source. */
+  const folder = new Map<string, Uint8Array>();
+  const putAsset = async (board: string, dataUrl: string): Promise<string> => {
+    const { blob, name } = (await assetOf(dataUrl))!;
+    folder.set(`${board}/asset:${name}`, new Uint8Array(await blob.arrayBuffer()));
+    return `asset:${name}`;
+  };
+  await session.boot({ ...disk.backend, assets: true, putAsset });
   await session.openCollab({ server: `${server.url}/${who}`, project: seed.id, token: options.credential ?? token });
   const s = () => session.useStore.getState();
   const shown = () => s().collab!.pictures;
@@ -154,7 +174,14 @@ async function person(who: string, options: { credential?: string; device?: Retu
   };
   const bytes = async (name: string) => new Uint8Array(await (await shown().read(name)).arrayBuffer());
   const stored = (ms = 5_000) => until(() => s().saving === 'saved' && s().collab?.pending === 0, ms, `${who}'s edits and pictures to be stored`);
-  return { session, s, device, pictures, insert, images, watch, bytes, stored };
+  /** The bytes of the pictures on screen, on a board of this machine, as its folder has them. */
+  const inFolder = () => images().map((n) => folder.get(`${s().doc.id}/${srcOf(n)}`));
+  /** Leave the shared project for the board of this machine. */
+  const toLocal = async () => {
+    s().openBoard('local');
+    await until(() => s().doc.id === 'local', 5_000, 'the board of this machine to be opened');
+  };
+  return { session, s, device, pictures, insert, images, watch, bytes, stored, inFolder, toLocal };
 }
 
 const srcOf = (n: Node | undefined): string => (n?.type === 'image' ? n.src : '');
@@ -620,4 +647,162 @@ describe('pictures on a shared board', () => {
     const b = await person('b');
     expect(await b.bytes(local!.name)).toEqual(bytes);
   });
+});
+
+describe('pictures taken out of a shared project', () => {
+  /** A picture stored on the shared board, and the page of someone who has not fetched it. */
+  async function placed(text: string) {
+    const { dataUrl, bytes } = picture(text);
+    const a = await person('a');
+    const node = await a.insert(dataUrl);
+    await a.stored();
+    const net = network();
+    return { b: await person('b'), net, node, bytes };
+  }
+
+  const otherProject = () =>
+    administer(data, (store) => {
+      const project = store.initProject({ title: '別の案件', board: '配置', shape: '図形' }).id;
+      return { project, token: store.addGrant(project).token };
+    });
+
+  it('go with a board duplicated into one of this machine', async () => {
+    const { b, bytes } = await placed('複製');
+    await b.session.duplicateBoard();
+    await until(() => b.s().collab === null, 5_000, 'the duplicate to be opened');
+    expect(b.inFolder()).toEqual([bytes]);
+  });
+
+  it('are pasted onto a board of this machine, then onto one of another shared project', async () => {
+    const { b, node, bytes } = await placed('貼り付け');
+    b.s().select([node.id]);
+    b.session.copySelection();
+    await b.toLocal();
+    // Asked for twice in a row: each lands in a place of its own.
+    await Promise.all([b.session.pasteClipboard(), b.session.pasteClipboard()]);
+    expect(b.inFolder()).toEqual([bytes, bytes]);
+    expect(new Set(b.images().map((n) => n.x)).size).toBe(2);
+
+    const other = otherProject();
+    await b.session.openCollab({ server: `${server.url}/b`, ...other });
+    await b.session.pasteClipboard();
+    await b.stored();
+    expect(b.images().map(srcOf)).toEqual([srcOf(node)]);
+    expect(kept(other.project)).toEqual([nameOf(bytes)]);
+  });
+
+  it('are left out of a paste that cannot read them, which says why and pastes the rest', async () => {
+    const { b, net, node } = await placed('読めない');
+    const alert = vi.spyOn(window, 'alert');
+    net.set('b', 'GET', 'hold');
+    b.s().select([node.id, seed.shape.id]);
+    b.session.copySelection();
+    await b.toLocal();
+    const before = b.s().doc.nodes.length;
+    const pasting = b.session.pasteClipboard();
+    // The project is closed by the time the fetch fails: the paste does not wait for another.
+    net.set('b', 'GET', 'cut');
+    net.release();
+    await pasting;
+    expect(b.images()).toEqual([]);
+    expect(b.s().doc.nodes).toHaveLength(before + 1);
+    expect(alert).toHaveBeenCalledWith(expect.stringContaining('サーバーにつながりません'));
+  });
+
+  it('still being read when the board is left for another, call off duplicating it', async () => {
+    const { b, net } = await placed('複製の途中');
+    net.set('b', 'GET', 'hold');
+    const duplicating = b.session.duplicateBoard();
+    await until(() => net.held() > 0, 5_000, 'the picture to be asked for');
+    await b.toLocal();
+    net.set('b', 'GET', undefined);
+    net.release();
+    await duplicating;
+    expect(b.s().notice).toBe('ボードを切り替えたため、複製を取りやめました');
+    expect(b.s().doc.id).toBe('local');
+    expect(b.s().boards.map((x) => x.id)).toEqual(['local']);
+  });
+
+  it('still being read when the board they are pasted on is left for another, are kept for neither', async () => {
+    const { b, net, node } = await placed('貼り付けの途中');
+    net.set('b', 'GET', 'hold');
+    b.s().select([node.id]);
+    b.session.copySelection();
+    await until(() => net.held() > 0, 5_000, 'the picture to be asked for');
+    await b.toLocal();
+    const pasting = b.session.pasteClipboard();
+    const other = otherProject();
+    await b.session.openCollab({ server: `${server.url}/b`, ...other });
+    net.set('b', 'GET', undefined);
+    net.release();
+    await pasting;
+    expect(b.s().notice).toBe('ボードを切り替えたため、貼り付けを取りやめました');
+    expect(b.images()).toEqual([]);
+    expect([...b.pictures.bodies.keys()].filter((key) => key.startsWith(other.project))).toEqual([]);
+  });
+
+  /** Someone let in no more, whose device holds an edit made offline: `offline` makes it. */
+  async function turnedAway(a: Awaited<ReturnType<typeof person>>, offline: () => unknown, pictures = a.pictures) {
+    const { port } = server;
+    await server.kill();
+    await offline();
+    await until(() => a.s().collab?.device === 'saved' && a.s().collab!.pending > 0, 5_000, 'the edit to be kept on this device');
+    a.session.dispose();
+    administer(data, (store) => store.revokeGrant(store.grantOf(token)!));
+    server = await startServer(data, port);
+    const again = await person('a', { device: a.device, pictures });
+    await until(() => again.s().collab?.link === 'refused', 20_000, 'the server to turn the page away');
+    return again;
+  }
+
+  it('go with the boards copied out of a project that turned this page away, one never sent too', async () => {
+    const [sent, unsent] = [picture('送信済み'), picture('未送信')];
+    const a = await person('a');
+    await a.insert(sent.dataUrl);
+    await a.stored();
+    const again = await turnedAway(a, () => a.insert(unsent.dataUrl, 400, 200));
+    await again.s().collab!.recover!.copy();
+    await until(() => again.s().collab === null, 5_000, 'the copy to be opened');
+    expect(again.inFolder()).toEqual([sent.bytes, unsent.bytes]);
+  }, 30_000);
+
+  it('that cannot be read keep those boards where they are, unless the user agrees to go without', async () => {
+    const a = await person('a');
+    await a.insert(picture('端末にない').dataUrl);
+    await a.stored();
+    const again = await turnedAway(a, () => a.s().updateNode(seed.shape.id, { x: 300 }), memoryPictures());
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await again.s().collab!.recover!.copy();
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('招待が取り消されました'));
+    expect(again.s().collab?.link).toBe('refused');
+    expect(again.device.kept.size).toBe(1);
+  }, 30_000);
+
+  it.each(['read', 'asked about'])('being %s when another board is opened, leave the project turned away as it is', async (during) => {
+    const a = await person('a');
+    await a.insert(picture('コピーの途中').dataUrl);
+    await a.stored();
+    const again = await turnedAway(a, () => a.s().updateNode(seed.shape.id, { x: 300 }), during === 'read' ? a.pictures : memoryPictures());
+    let copying: Promise<void>;
+    if (during === 'read') {
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const { load } = again.pictures.store;
+      again.pictures.store.load = async (key) => {
+        await held;
+        return load(key);
+      };
+      copying = again.s().collab!.recover!.copy();
+      await again.toLocal();
+      release();
+    } else {
+      // Agreed to, but only once the other board is on screen (a window of the desktop app leaves the page running).
+      vi.spyOn(window, 'confirm').mockImplementation((() => again.toLocal().then(() => true)) as never);
+      copying = again.s().collab!.recover!.copy();
+    }
+    await copying;
+    expect(again.s().notice).toBe('ボードを切り替えたため、手元のボードへのコピーを取りやめました');
+    expect(again.s().boards.map((x) => x.id)).toEqual(['local']);
+    expect(again.device.kept.size).toBe(1);
+  }, 30_000);
 });

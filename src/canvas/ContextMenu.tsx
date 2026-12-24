@@ -72,7 +72,7 @@ export function ContextMenu({ at, close }: { at: { x: number; y: number }; close
           }, !nodes || looking)}
         </>
       )}
-      {item('貼り付け', '⌘V', () => pasteClipboard(), !takes('copying'))}
+      {item('貼り付け', '⌘V', () => void pasteClipboard(), !takes('copying'))}
       {selection.length > 0 && (
         <>
           {item('複製', '⌘D', () => duplicateSelection(), !nodes || !takes('copying'))}
