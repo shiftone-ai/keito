@@ -26,8 +26,11 @@ export function cellValue(doc: Doc, on: CellEdit['on'], ids: readonly string[], 
   const row = new Set(ids);
   const items: readonly { id: string }[] = on === 'edge' ? doc.edges : doc.nodes;
   const texts = items.filter((x) => row.has(x.id)).map((x) => (x as Partial<Record<CellField, string>>)[field] ?? '');
-  const listed = new Set(texts.map((text) => (field === 'text' ? cellText(text, field).value : text.trim())).filter(Boolean));
-  return listed.size > 1 ? null : cellText([...listed][0] ?? '', field).value;
+  const shown = new Map(texts.filter((text) => text.trim()).map((text) => {
+    const { value } = cellText(text, field);
+    return [field === 'text' ? value : text.trim(), value];
+  }));
+  return shown.size > 1 ? null : ([...shown.values()][0] ?? '');
 }
 
 export function cellChange(text: string, field: CellField, raw: string): TextDelta {

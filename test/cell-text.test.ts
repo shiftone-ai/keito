@@ -31,6 +31,11 @@ describe('a list cell for texts changed in part', () => {
     expect(changed(was, cellChange(was, field, value))).toBe(now);
   });
 
+  it('is filled in from the name the list shows, one count left out', () => {
+    const pc = { ...makeDevice(presetOf('pc')!, 0, 0, new Set()), text: 'LED x3 x2' };
+    expect(cellValue({ ...blank('b'), nodes: [pc] }, 'node', [pc.id], 'text')).toBe('LED x3');
+  });
+
   it('is filled in from the note its devices have, and not where they have different ones', () => {
     const row = (...notes: string[]) => {
       const taken = new Set<string>();
