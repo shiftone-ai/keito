@@ -20,11 +20,11 @@ afterEach(() => {
 async function folder(...boards: Doc[]) {
   const { createEditSession } = await import('../src/model/store');
   const { box, another } = versionedDisk(boards);
-  const open = async () => {
+  const open = async (folder = '/boards') => {
     const session = createEditSession({ page: true, device: null, pictures: null });
     shut.push(() => session.dispose());
     page.storage.set('keito:current', boards[0].id);
-    await session.boot(another());
+    await session.boot({ ...another(), folder });
     await wait(500);
     const s = session.useStore.getState;
     /** Close the page as the browser does; whether it asks first. */
@@ -87,6 +87,16 @@ describe('an edit the page closes on while the board is written elsewhere', () =
     expect(next.s().unsaved).toHaveLength(1);
     next.s().discardUnsaved();
     expect([next.s().unsaved, f.kept(), place(f.file())]).toEqual([[], [], 0]);
+  });
+
+  it('is neither offered nor let go of on a copy of the board in another folder', async () => {
+    const f = await closedOn();
+    f.elsewhere(moved('n1', 40));
+    await (await f.open('/copy')).close();
+    expect(f.kept()).toHaveLength(1);
+    f.elsewhere(moved('n1', 0));
+    expect((await f.open('/copy')).s().unsaved).toEqual([]);
+    expect((await f.open()).s().unsaved).toHaveLength(1);
   });
 
   it('stays offered until what was brought back is saved, and is brought back once however often asked', async () => {

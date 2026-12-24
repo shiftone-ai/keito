@@ -96,7 +96,7 @@ export function localSaving(host: SavingHost): LocalSaving {
 
   /** What this page kept is saved, or the user has let it go: only a page closed for good leaves it to the next. */
   function letGo(): void {
-    if (kept) dropUnsaved(page, kept);
+    if (kept) dropUnsaved(page, kept, host.backend()?.folder);
     kept = null;
   }
 
@@ -240,7 +240,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     const base = stored && fitLegends(stored);
     if (!base || fingerprint(base) === fingerprint(doc) || host.onlyTaken(doc)) return letGo();
     try {
-      keepUnsaved({ page, at: new Date().toISOString(), doc, base });
+      keepUnsaved({ page, at: new Date().toISOString(), doc, base }, host.backend()?.folder);
       kept = doc.id;
     } catch (e) {
       console.error(e);

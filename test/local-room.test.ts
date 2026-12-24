@@ -65,7 +65,7 @@ describe('an edit a page closes on', () => {
     kept.set('keito:rev:b1:r1', 'x'.repeat(20_000)).set('keito:trash:b2:1', 'x'.repeat(20_000));
     const before = [...kept.keys()];
     const doc: Doc = { ...blank('b3'), nodes: [{ id: 'n', type: 'text', x: 0, y: 0, w: 10, h: 10, text: 'y'.repeat(30_000) }] };
-    expect(() => keepUnsaved({ page: 'p', at: '', doc, base: blank('b3') })).toThrow('full');
+    expect(() => keepUnsaved({ page: 'p', at: '', doc, base: blank('b3') }, undefined)).toThrow('full');
     expect([...kept.keys()]).toEqual(before);
   });
 });

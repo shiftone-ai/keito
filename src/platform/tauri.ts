@@ -35,12 +35,13 @@ function refusal(e: unknown): Error {
 }
 
 /** Each desktop connection remembers only the versions it read and wrote. */
-function desktopBackend(): Backend {
+function desktopBackend(folder: string): Backend {
   const serials = new Map<string, number>();
   const writer = newWriter();
   const desktop: Backend = {
     // Boards are kept in files on this machine, as with the dev server.
     mode: 'server',
+    folder,
     assets: true,
     list: async () => (await invoke<BoardInfo[]>('list_boards')).map((b) => ({ ...b, kind: boardKind(b.kind) })),
     load: async (id) => {
@@ -292,7 +293,8 @@ export async function startDesktop(opening?: SharedJoin): Promise<void> {
   void listen('check-update', () => void lookForUpdate(true));
   try {
     await settleFolder();
-    await boot(desktopBackend(), opening);
+    const { path } = await invoke<Folder>('boards_folder');
+    await boot(desktopBackend(path), opening);
   } catch (e) {
     console.error(e);
     await system.tell(`ボードのフォルダを開けませんでした。\n\n${e instanceof Error ? e.message : String(e)}\n\n${shortcuts('表示 > 再読み込み（⌘R）')}でやり直せます。`);

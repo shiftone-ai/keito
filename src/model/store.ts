@@ -605,7 +605,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       discardUnsaved: () => {
         const [first, ...rest] = get().unsaved;
         if (!first) return;
-        dropUnsaved(first.page, first.doc.id);
+        dropUnsaved(first.page, first.doc.id, backend?.folder);
         set({ unsaved: rest });
       },
       resolveConflict: (choice) =>
@@ -1001,9 +1001,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   function lookForUnsaved(): void {
     if (!options.page || backend?.mode !== 'server') return;
     const { doc } = useStore.getState();
-    const unsaved = unsavedOf(doc.id).filter((kept) => {
+    const unsaved = unsavedOf(doc.id, backend.folder).filter((kept) => {
       const saved = wasSaved(kept, doc);
-      if (saved) dropUnsaved(kept.page, doc.id);
+      if (saved) dropUnsaved(kept.page, doc.id, backend?.folder);
       return !saved;
     });
     set({ unsaved });
@@ -1276,7 +1276,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (!brought || brought.leftOut || s.saving !== 'saved' || s.doc !== save.stored() || !isBrought(s.unsaved[0])) return;
     const { kept } = brought;
     brought = null;
-    dropUnsaved(kept.page, kept.doc.id);
+    dropUnsaved(kept.page, kept.doc.id, backend?.folder);
     set({ unsaved: s.unsaved.filter((x) => x !== kept) });
     say('保存されていなかった変更を復元しました（⌘Z で戻せます）');
   });
