@@ -22,11 +22,10 @@ function fields(base: Fields, mine: Fields, theirs: Fields): Fields {
   for (const k of new Set([...Object.keys(base), ...Object.keys(mine)])) {
     const [b, m, t] = [base[k], mine[k], theirs[k]];
     if (same(b, m) || theirsStays(k, base, mine, theirs)) continue;
-    if (m === undefined) delete next[k];
-    else {
-      const was = b ?? [];
-      next[k] = isItems(was) && isItems(m) && isItems(t) ? items(was, m, t) : m;
-    }
+    // A list with nothing in it may be left out of the board.
+    const [was, here, there] = [b ?? [], m ?? [], t ?? []];
+    next[k] = isItems(was) && isItems(here) && isItems(there) ? items(was, here, there) : m;
+    if (next[k] === undefined) delete next[k];
   }
   return next;
 }

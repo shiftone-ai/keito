@@ -1255,8 +1255,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let letGo = 0;
   /** The board as it is after taking in from the others alone: unsaved, but with no edit of the user's in it. */
   let taken: Doc | null = null;
-  /** Which of the undo steps are still those left by reading in the version written elsewhere (see State.reloaded); undone and redone, a step is a copy. */
-  const stillReloaded = ({ past, reloaded }: State): Doc[] => past.filter((d, i) => reloaded[i] && (d === reloaded[i] || fingerprint(d) === fingerprint(reloaded[i])));
+  /** Which of the undo steps are still those left by reading in the version written elsewhere (see State.reloaded); undone and redone, a step is a copy, its shared devices marked as changed anew. */
+  function stillReloaded({ past, reloaded }: State): Doc[] {
+    const print = (d: Doc): string => fingerprint({ ...d, nodes: d.nodes.map((n) => ('sharedAt' in n ? { ...n, sharedAt: 0 } : n)) });
+    return past.filter((d, i) => reloaded[i] && (d === reloaded[i] || print(d) === print(reloaded[i])));
+  }
   let sharingNow = false;
   /** Changes made by sharing itself (taking in, linking): no edit of the shared particulars. */
   function sharing(fn: () => void): void {

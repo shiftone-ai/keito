@@ -195,6 +195,16 @@ describe('undoing after the version written elsewhere was read in', () => {
     expect((await undone(w)).signalColors).toEqual({ video: '#222222' });
   });
 
+  it('leaves deleted the last signal type, deleted there, and has the one added here', async () => {
+    const type = (id: string) => ({ id, label: id, prefix: 'S', color: '#111111' });
+    const w = await reloaded(
+      await start({ ...own(), signals: [type('one')] }),
+      (w) => w.s().mutate((d) => ({ ...d, signals: [type('one'), type('two')] })),
+      (d) => ({ ...d, signals: undefined }),
+    );
+    expect((await undone(w)).signals?.map((x) => x.id)).toEqual(['two']);
+  });
+
   it('can be redone', async () => {
     const w = await reloaded(await start(own()), moved, titled('elsewhere'));
     await undone(w);
@@ -234,6 +244,18 @@ describe('a shared device changed on both sides', () => {
 
   it('gets the newer name back, given here', async () => {
     for (const n of await both({ text: 'mine' }, { text: 'theirs' }, 'mine')) expect(n).toMatchObject({ text: 'mine' });
+  });
+
+  it('still has its name given here brought back, once undone and redone, after the board was written elsewhere once more', async () => {
+    const w = await reloaded(await start(board('aaa'), board('bbb')), (w) => w.s().updateNode('n1', { text: 'mine' }), titled('one'));
+    await undone(w);
+    w.s().redo();
+    await wait(3000);
+    w.elsewhere('aaa', titled('two'));
+    await wait(1000);
+    w.s().undo();
+    await wait(3000);
+    expect([...w.names('aaa', 'bbb'), w.file('aaa').meta.title]).toEqual(['mine', 'mine', 'two']);
   });
 
   it('keeps the name given there when only something else was changed here', async () => {
