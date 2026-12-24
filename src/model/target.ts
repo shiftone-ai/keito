@@ -155,4 +155,6 @@ export interface LocalStore {
   pickUp(): void;
   /** Read the other boards of its project, as the store has them. */
   readProject(): Promise<void>;
+  /** Bring what is shared with the other boards alike, as last read. */
+  reconcile(): void;
 }
