@@ -180,6 +180,26 @@ describe('one device shown in two windows', () => {
     expect(pc(other().doc)?.text).toBe('new');
   });
 
+  it('takes in a later edit without a question once the first is on every board, though its write was said to fail', async () => {
+    const w = await start(board('aaa'), board('bbb'));
+    const other = await w.windowOn('bbb');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const save = w.backend.save;
+    let lost = true;
+    vi.spyOn(w.backend, 'save').mockImplementation(async (doc, ...rest) => {
+      await save(doc, ...rest);
+      if (doc.id !== 'bbb' || !lost) return;
+      lost = false;
+      throw new Error('no answer');
+    });
+    w.s().updateNode('n1', { text: 'new' });
+    await wait(10_000);
+    expect(lost).toBe(false);
+    other().updateNode('n1', { text: 'newer' });
+    await wait(5000);
+    expect([w.s().saving, pc(w.s().doc)?.text]).toEqual(['saved', 'newer']);
+  });
+
   /** Whether a window asked, its own edit still on its screen; else both edits are on both boards. */
   const nothingLost = (w: Awaited<ReturnType<typeof start>>, windows: [() => ReturnType<typeof w.s>, Partial<DeviceNode>][]) => {
     const asking = windows.filter(([s]) => s().saving === 'conflict');
