@@ -190,20 +190,40 @@ function setRoomy(k: string, value: string): void {
   }
 }
 
-/** A board as edited here and not known to be saved, and as last saved before that: what was changed here is told from the two. */
+/** A board as a page closed on it, not known to be saved, and as last saved before that: what was changed here is told from the two. */
 export interface Unsaved {
+  /** The page that kept it. */
+  page: string;
+  /** When it closed (ISO). */
+  at: string;
   doc: Doc;
   base: Doc;
 }
 
-/** Edits a page closed on: keito:unsaved:<board id>:<page>, each page's its own. */
+/** Edits pages closed on: keito:unsaved:<board id>:<page>, each page's its own. */
 const unsavedKey = (page: string, id: string): string => `keito:unsaved:${id}:${page}`;
 
 /** Keep in this browser what a page closes on, in place of what that page kept of the board before. */
-export const keepUnsaved = (page: string, unsaved: Unsaved): void => setRoomy(unsavedKey(page, unsaved.doc.id), JSON.stringify(unsaved));
+export const keepUnsaved = (kept: Unsaved): void => setRoomy(unsavedKey(kept.page, kept.doc.id), JSON.stringify(kept));
 
 /** Let go of what a page kept of a board. */
 export const dropUnsaved = (page: string, id: string): void => localStorage.removeItem(unsavedKey(page, id));
+
+/** What pages kept of a board, the earliest first. */
+export function unsavedOf(id: string): Unsaved[] {
+  const read = (k: string): Unsaved | null => {
+    try {
+      const v = JSON.parse(localStorage.getItem(k) ?? 'null');
+      const [doc, base] = [readBoard(v?.doc), readBoard(v?.base)];
+      return doc && base ? { page: k.slice(unsavedKey('', id).length), at: String(v.at), doc, base } : null;
+    } catch {
+      return null;
+    }
+  };
+  return Object.keys(localStorage)
+    .flatMap((k) => (k.startsWith(unsavedKey('', id)) ? (read(k) ?? []) : []))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
 
 /** Boards kept in this browser — the fallback store, and what gets migrated to disk. */
 export const localBoards = (): Doc[] => localList().map((b) => localLoad(b.id)).filter((d): d is Doc => !!d);

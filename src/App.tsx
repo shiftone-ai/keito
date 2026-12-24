@@ -19,6 +19,7 @@ import { RefusedBanner } from './ui/Refused';
 import { RevisionBanner } from './ui/Revisions';
 import { TOOL_KEYS, Toolbar } from './ui/Toolbar';
 import { TopBar } from './ui/TopBar';
+import { UnsavedBanner } from './ui/Unsaved';
 import { kindOf } from './model/kinds';
 import { lookingOnly } from './collab/role';
 import { isUnderlay } from './model/geometry';
@@ -259,6 +260,7 @@ export function App() {
         <div className="stage">
           <RevisionBanner />
           <RefusedBanner />
+          <UnsavedBanner />
           <ScreenPictures>
             <Canvas />
           </ScreenPictures>

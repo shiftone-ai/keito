@@ -1357,6 +1357,17 @@ td a {
   border-bottom: 1px solid #eab308;
   font-size: 12.5px;
 }
+.rev-banner.unsaved {
+  flex-wrap: wrap;
+}
+.rev-banner.unsaved .why {
+  flex: 1 1 20em;
+}
+.rev-banner.unsaved .actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
 /* A shared project whose server turns away edits of this page: why, and what to do with them */
 .rev-banner.refused {
   flex-wrap: wrap;

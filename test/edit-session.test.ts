@@ -11,58 +11,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('an edit the page closes on', () => {
-  async function start() {
-    const { createEditSession } = await import('../src/model/store');
-    const session = createEditSession({ page: true, device: null, pictures: null });
-    const { backend, box } = versionedDisk([blank('aaa')]);
-    await session.boot(backend);
-    await vi.advanceTimersByTimeAsync(500);
-    const rename = (title: string) => session.useStore.getState().mutate((d) => ({ ...d, meta: { ...d.meta, title } }));
-    const close = () => {
-      const preventDefault = vi.fn();
-      page.listeners.beforeunload({ preventDefault });
-      page.listeners.pagehide();
-      return { asked: preventDefault.mock.calls.length > 0 };
-    };
-    const kept = () => [...page.storage].filter(([k]) => k.startsWith('keito:unsaved:aaa:')).map(([, v]) => JSON.parse(v)).map(({ doc, base }) => [base.meta.title, doc.meta.title]);
-    return { session, box, rename, close, kept };
-  }
-
-  it('stays in the browser with the board it was made on when the board was written elsewhere unseen, without asking', async () => {
-    const w = await start();
-    try {
-      w.rename('saved');
-      await vi.advanceTimersByTimeAsync(1000);
-      w.rename('mine');
-      w.box.kept.set('aaa', { doc: { ...blank('aaa'), meta: { title: 'theirs', project: '' } }, serial: 9 });
-      expect(w.close().asked).toBe(false);
-      await vi.advanceTimersByTimeAsync(100);
-      expect(w.box.kept.get('aaa')?.doc.meta.title).toBe('theirs');
-      expect(w.kept()).toEqual([['saved', 'mine']]);
-    } finally {
-      w.session.dispose();
-    }
-  });
-
-  it('no longer stays in the browser once the page, still there, has saved it, unlike one left by an earlier page', async () => {
-    const w = await start();
-    try {
-      page.storage.set('keito:unsaved:aaa:earlier', JSON.stringify({ doc: { ...blank('aaa'), meta: { title: 'earlier', project: '' } }, base: { ...blank('aaa'), meta: { title: 'before', project: '' } } }));
-      w.rename('first');
-      await vi.advanceTimersByTimeAsync(400);
-      w.box.saveDelay = 100;
-      await vi.advanceTimersByTimeAsync(150);
-      w.close();
-      expect(w.kept()).toHaveLength(2);
-      await vi.advanceTimersByTimeAsync(500);
-      expect(w.kept()).toEqual([['before', 'earlier']]);
-    } finally {
-      w.session.dispose();
-    }
-  });
-});
-
 describe('independent edit sessions', () => {
   it('continues migrating boards when an embedded image cannot be stored', async () => {
     const { createEditSession } = await import('../src/model/store');

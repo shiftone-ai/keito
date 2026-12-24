@@ -91,8 +91,12 @@ export function localSaving(host: SavingHost): LocalSaving {
   function setStored(doc: Doc): void {
     stored = doc;
     storedAt = host.backend()?.serialOf?.(doc.id);
-    if (kept !== doc.id || host.get().doc !== doc) return;
-    dropUnsaved(page, kept);
+    if (host.get().doc === doc) letGo();
+  }
+
+  /** What this page kept is saved, or the user has let it go: only a page closed for good leaves it to the next. */
+  function letGo(): void {
+    if (kept) dropUnsaved(page, kept);
     kept = null;
   }
 
@@ -234,9 +238,9 @@ export function localSaving(host: SavingHost): LocalSaving {
   /** Whether the write made as the page goes is taken is never heard: what it carries is kept in the browser too. */
   function keep(doc: Doc): void {
     const base = stored && fitLegends(stored);
-    if (!base || fingerprint(base) === fingerprint(doc) || host.onlyTaken(doc)) return;
+    if (!base || fingerprint(base) === fingerprint(doc) || host.onlyTaken(doc)) return letGo();
     try {
-      keepUnsaved(page, { doc, base });
+      keepUnsaved({ page, at: new Date().toISOString(), doc, base });
       kept = doc.id;
     } catch (e) {
       console.error(e);
@@ -246,6 +250,7 @@ export function localSaving(host: SavingHost): LocalSaving {
   function exit(): void {
     const doc = unsaved();
     const b = host.backend();
+    if (!doc) letGo();
     if (!doc || !b) return;
     if (b.mode === 'server') keep(doc);
     if (['conflict', 'gone'].includes(host.get().saving)) return;
@@ -281,6 +286,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     setStored,
     storedAt: () => storedAt,
     reset(doc) {
+      letGo();
       setStored(doc);
       retries = 0;
       stop();
