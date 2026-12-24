@@ -49,15 +49,16 @@ export interface Backend {
   assetUrl(boardId: string, src: string): string;
   /** Whether a board can still be written as the page closes, without asking the user to wait. */
   fitsExitSave(doc: Doc): boolean;
-  /** Write a board as the page closes: no answer is waited for. */
-  exitSave(doc: Doc): void;
+  /** Write a board as the page closes: no answer is waited for. `base` as for save. */
+  exitSave(doc: Doc, base?: number): void;
   list(): Promise<BoardInfo[]>;
   load(id: string): Promise<Doc | null>;
   /**
    * Store a board. On disk the write is checked against the version the board was read at, and
-   * a board changed elsewhere meanwhile throws Conflict unless `force` says to overwrite it.
+   * a board changed elsewhere meanwhile throws Conflict unless `force` says to overwrite it. That
+   * version is `base` when given (see serialOf), else the one last read or written here.
    */
-  save(doc: Doc, force?: boolean): Promise<void>;
+  save(doc: Doc, force?: boolean, base?: number): Promise<void>;
   /** The version of a board as last read or written here (on disk only). */
   serialOf?(id: string): number | undefined;
   /** Deleting sets the board aside: it can be put back until the trash is emptied by hand. */
@@ -311,12 +312,12 @@ function serverBackend(): Backend {
     },
     assetUrl: (boardId, src) => (src.startsWith('asset:') ? `${API}/${boardId}/assets/${src.slice(6)}` : src),
     fitsExitSave: (doc) => bytes(JSON.stringify(doc)) <= KEEPALIVE_LIMIT,
-    exitSave(doc) {
+    exitSave(doc, base) {
       // keepalive lets the request outlive the page; made on the version this page read, so never
       // over a change made elsewhere meanwhile.
       const body = JSON.stringify(doc);
       if (bytes(body) > KEEPALIVE_LIMIT) return;
-      const serial = serials.get(doc.id);
+      const serial = base ?? serials.get(doc.id);
       const headers = { 'Content-Type': 'application/json', 'X-Keito-Writer': writer, 'If-Match': serial === undefined ? '*' : String(serial) };
       void fetch(`${API}/${doc.id}`, { method: 'PUT', keepalive: true, headers, body }).catch(() => {});
     },
@@ -328,8 +329,8 @@ function serverBackend(): Backend {
       serials.set(id, readSerial(raw?.serial));
       return clean(raw);
     },
-    save: async (doc, force) => {
-      const known = serials.get(doc.id);
+    save: async (doc, force, base) => {
+      const known = base ?? serials.get(doc.id);
       const res = await fetch(`${API}/${doc.id}`, {
         method: 'PUT',
         // Written on the version read; a board never read here (just made) has nothing to check.

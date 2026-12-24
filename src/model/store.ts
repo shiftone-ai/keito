@@ -1431,8 +1431,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // Reading it took the version on disk as the one to write on next. Something changed here
     // meanwhile must not go out over a change made elsewhere: the user decides which stays. (When the
     // disk holds what this page last wrote, there is nothing to decide.)
-    if (useStore.getState().doc !== s.doc) return void (sameBoard(fresh, save.stored()) ? undefined : save.enterConflict('conflict'));
-    if (sameBoard(fresh, s.doc)) return;
+    const stored = save.stored();
+    if (useStore.getState().doc !== s.doc) return stored && sameBoard(fresh, stored) ? save.setStored(stored) : save.enterConflict('conflict');
+    if (sameBoard(fresh, s.doc)) return save.setStored(s.doc);
     save.setStored(fresh);
     const shown = fitLegends(fresh);
     // The board as written elsewhere is the new base; it goes into the history at the next edit here.
@@ -1470,7 +1471,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const current = scope();
       const s = useStore.getState();
       if (news.id === s.doc.id) {
-        if (b.serialOf?.(news.id) !== news.serial) target.local?.pickUp();
+        if (save.storedAt() !== news.serial) target.local?.pickUp();
       } else
         void b.list().then((boards) => {
           if (!active()) return;

@@ -39,8 +39,10 @@ export interface LocalSaving extends Saving {
   autosave(s: State, prev: State): void;
   /** The board as the store holds it, as last read from or written to it. */
   stored(): Doc | null;
-  /** The store holds `doc` now (read from it, or written over it by the user's choice). */
+  /** The store holds `doc` now, at the version last read or written (read from it, or written over it by the user's choice). */
   setStored(doc: Doc): void;
+  /** The version `stored` was read or written at (see Backend.serialOf). */
+  storedAt(): number | undefined;
   /** A board put on screen as the store holds it: nothing of the board before is written or tried again. */
   reset(doc: Doc): void;
   /** The write waiting for the board on screen goes nowhere (the board is being deleted). */
@@ -58,6 +60,11 @@ const RETRY_MS = [2_000, 5_000, 10_000, 30_000];
 export function localSaving(host: SavingHost): LocalSaving {
   /** The doc as last read from or written to storage; equal to the current doc means nothing to save. */
   let stored: Doc | null = null;
+  /**
+   * The version `stored` was read or written at. Not asked of the store at each write: a read of the
+   * board for its project, begun before it was opened, moves the store's own on without the screen.
+   */
+  let storedAt: number | undefined;
   let timer: number | undefined;
   /**
    * Writes go out one after another. Two at once would both be made on the same version of the
@@ -68,6 +75,11 @@ export function localSaving(host: SavingHost): LocalSaving {
   let inFlight = 0;
   let retryTimer = 0;
   let retries = 0;
+
+  function setStored(doc: Doc): void {
+    stored = doc;
+    storedAt = host.backend()?.serialOf?.(doc.id);
+  }
 
   function persist(doc: Doc): Promise<void> {
     const b = host.backend();
@@ -105,12 +117,12 @@ export function localSaving(host: SavingHost): LocalSaving {
     if (here() && (held === 'conflict' || held === 'gone')) return;
     if (here()) host.set({ saving: 'saving' });
     try {
-      await b.save(doc);
+      await b.save(doc, false, storedAt);
       if (!host.active()) return;
       const info: BoardInfo = { id: doc.id, title: doc.meta.title, updated: Date.now(), project: doc.meta.project || undefined, kind: doc.kind };
       host.set((s) => ({ boards: [info, ...s.boards.filter((x) => x.id !== doc.id)] }));
       if (!current()) return;
-      stored = doc;
+      setStored(doc);
       retries = 0;
       clearTimeout(retryTimer);
       if (here()) host.set({ saving: host.board() === doc ? 'saved' : 'saving', saveError: null });
@@ -199,7 +211,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     const doc = unsaved();
     const b = host.backend();
     if (!doc || !b || ['conflict', 'gone'].includes(host.get().saving)) return;
-    b.exitSave(doc);
+    b.exitSave(doc, storedAt);
   }
 
   function autosave(s: State, prev: State): void {
@@ -224,14 +236,14 @@ export function localSaving(host: SavingHost): LocalSaving {
     exit,
     autosave,
     failed(): void {
-      if (host.get().doc !== stored) host.set({ saving: 'error' });
+      const { doc, saving } = host.get();
+      if (doc !== stored && saving !== 'conflict' && saving !== 'gone') host.set({ saving: 'error' });
     },
     stored: () => stored,
-    setStored(doc) {
-      stored = doc;
-    },
+    setStored,
+    storedAt: () => storedAt,
     reset(doc) {
-      stored = doc;
+      setStored(doc);
       retries = 0;
       stop();
     },
