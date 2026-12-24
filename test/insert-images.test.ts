@@ -201,6 +201,20 @@ describe('adding pictures', () => {
     e.s().exitRevision();
     expect(e.images()).toEqual([]);
   });
+
+  it('stays called off once the user is back from that state', async () => {
+    const e = await open();
+    const view = await e.lookBack();
+    const adding = e.insertImages([svg('1')]);
+    await e.reachWrite();
+    await view();
+    e.s().exitRevision();
+    const untouched = e.settleHere();
+    e.written();
+    await adding;
+    untouched();
+    expect(e.images()).toEqual([]);
+  });
 });
 
 describe('replacing a picture', () => {
@@ -234,6 +248,8 @@ describe('replacing a picture', () => {
     await replacing;
     untouched();
     expect(e.picture()).toMatchObject({ src: 'asset:bbb.svg', text: 'bbb' });
+    await e.go('aaa');
+    expect(e.picture()).toMatchObject({ src: 'asset:aaa.svg', text: 'aaa' });
   });
 
   it('is called off by an older state of the board opened from its history', async () => {
@@ -248,5 +264,21 @@ describe('replacing a picture', () => {
     untouched();
     e.s().exitRevision();
     expect(e.picture()).toMatchObject({ src: 'asset:aaa.svg' });
+  });
+
+  it('stays called off once the board is gone back to that state', async () => {
+    const e = await openWithPictures();
+    const view = await e.lookBack();
+    const replacing = e.replaceImage('i1', svg('new'));
+    await e.reachWrite();
+    await view();
+    e.s().restoreRevision();
+    await until(() => !e.s().viewing, 5_000, 'the board to go back');
+    e.s().mutate((d) => ({ ...d, nodes: [{ id: 'i1', type: 'image', x: 0, y: 0, w: 80, h: 80, text: 'then', src: 'asset:then.svg' }] }));
+    const untouched = e.settleHere();
+    e.written();
+    await replacing;
+    untouched();
+    expect(e.picture()).toMatchObject({ src: 'asset:then.svg', text: 'then' });
   });
 });
