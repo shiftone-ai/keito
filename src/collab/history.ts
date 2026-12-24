@@ -22,6 +22,21 @@ function splitMergedValues(tr: Y.Transaction, step: Step): void {
   Y.iterateDeletedStructs(tr, step.insertions, () => {});
 }
 
+function isShown(tr: Y.Transaction, written: Y.Item | Y.GC): boolean {
+  let now = written;
+  while (now instanceof Y.Item && now.redone) now = Y.getItem(tr.doc.store, now.redone);
+  return !now.deleted;
+}
+
+/** Yjs goes on to the step before when a step changes nothing; one with a value still shown always does. */
+function endsTheSearch(tr: Y.Transaction, step: Step): boolean {
+  let shown = false;
+  Y.iterateDeletedStructs(tr, step.insertions, (written) => {
+    shown ||= isShown(tr, written);
+  });
+  return shown;
+}
+
 /**
  * The undo and redo of a board. Yjs puts no value back under a key of a Y.Map where another editor's
  * value comes after it, even one that lost to the step taken back: the key would be left with none.
@@ -41,7 +56,7 @@ export class BoardHistory extends Y.UndoManager {
 
   private passOverLost(steps: Step[]): void {
     this.doc.transact((tr) => {
-      for (const step of steps) {
+      for (const step of [...steps].reverse()) {
         splitMergedValues(tr, step);
         const lost = Y.createDeleteSet();
         Y.iterateDeletedStructs(tr, step.deletions, (replaced) => {
@@ -52,6 +67,7 @@ export class BoardHistory extends Y.UndoManager {
           }
         });
         if (lost.clients.size) step.insertions = Y.mergeDeleteSets([step.insertions, lost]);
+        if (endsTheSearch(tr, step)) return;
       }
     });
   }
