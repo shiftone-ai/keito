@@ -620,7 +620,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     };
   });
 
-  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (pushTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
+  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
   const edits = localEdits({ get: useStore.getState, set, checkpoint });
 
   /** The target of a board in this machine's store (see show): the boards folder, or this browser. */
@@ -914,6 +914,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     clearTimeout(pushTimer);
     pushTimer = undefined;
     clearTimeout(rereadTimer);
+    rereadTimer = undefined;
     rereads = 0;
     unsent.clear();
     taken = null;
@@ -1117,6 +1118,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function beforeFlush(): Promise<void> {
     const current = scope();
     if (keeping) await keeping.catch(() => {});
+    // One more try now for a board that could not be written.
+    if (current() && rereadTimer !== undefined) await push();
     while (current() && (pushTimer !== undefined || othersInFlight)) await (pushTimer === undefined ? othersWritten : push());
   }
 
@@ -1385,7 +1388,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   /** Write the shared things edited here through to the other boards, once those sent before are written. */
   function push(): Promise<void> {
     clearTimeout(pushTimer);
-    pushTimer = undefined;
+    clearTimeout(rereadTimer);
+    pushTimer = rereadTimer = undefined;
     return inTurn(pushOut).catch((e) => console.warn('[keito] shared changes not written', e));
   }
 
@@ -1436,7 +1440,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   /** A board that could not be written (the folder busy, written elsewhere at that moment) is read and brought alike a little later, longer each time. */
   function rereadLater(): void {
     clearTimeout(rereadTimer);
-    rereadTimer = window.setTimeout(() => void target.local?.readProject(), Math.min(2_000 * 2 ** rereads++, 60_000));
+    rereadTimer = window.setTimeout(() => {
+      rereadTimer = undefined;
+      void target.local?.readProject();
+    }, Math.min(2_000 * 2 ** rereads++, 60_000));
   }
 
   /** A shared thing edited here (by hand, undo, the text panel …) becomes the newest version of it. */

@@ -97,6 +97,25 @@ describe('a shared device edited on one board', () => {
     expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
   });
 
+  it('is asked about when the page closes while a board could not be written, which is tried once more', async () => {
+    const w = await start(board('aaa'), board('bbb'));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const save = w.backend.save;
+    let busy = true;
+    vi.spyOn(w.backend, 'save').mockImplementation(async (doc, ...rest) => {
+      if (doc.id === 'bbb' && busy) throw new Error('busy');
+      return save(doc, ...rest);
+    });
+    w.s().updateNode('n1', { text: 'new' });
+    await wait(1500);
+    busy = false;
+    const preventDefault = vi.fn();
+    page.listeners.beforeunload({ preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+    await wait(100);
+    expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
+  });
+
   it('wins over a change marked by a clock ahead of this one', async () => {
     const ahead = [shared({ sharedAt: Date.now() + 3_600_000 })];
     const w = await start(board('aaa', ahead), board('bbb', ahead));
