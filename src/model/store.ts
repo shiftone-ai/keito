@@ -620,7 +620,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     };
   });
 
-  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
+  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (reading !== 'done' || pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
   const edits = localEdits({ get: useStore.getState, set, checkpoint });
 
   /** The target of a board in this machine's store (see show): the boards folder, or this browser. */
@@ -916,6 +916,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     clearTimeout(rereadTimer);
     rereadTimer = undefined;
     rereads = 0;
+    reading = 'pending';
     unsent.clear();
     taken = null;
     clearTimeout(projectTimer);
@@ -1118,6 +1119,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function beforeFlush(): Promise<void> {
     const current = scope();
     if (keeping) await keeping.catch(() => {});
+    // Edits of shared things can only go to boards that are known.
+    if (current() && unsent.size && reading !== 'done') await target.local?.readProject();
     // One more try now for a board that could not be written.
     if (current() && rereadTimer !== undefined) await push();
     while (current() && (pushTimer !== undefined || othersInFlight)) await (pushTimer === undefined ? othersWritten : push());
@@ -1248,6 +1251,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   }
 
   let projectRead = 0;
+  /** How far the other boards of the project are read, 'failed' with some left out: until all are, none missing an edit made here says nothing. */
+  let reading: 'pending' | 'failed' | 'done' = 'pending';
   async function readProject(): Promise<void> {
     const b = backend;
     const current = scope();
@@ -1256,16 +1261,22 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const project = doc.meta.project?.trim();
     const ticket = ++projectRead;
     const others: Doc[] = [];
+    let failed = false;
     if (project)
       for (const info of useStore.getState().boards) {
         if (info.id === doc.id || (info.project ?? '').trim() !== project) continue;
-        const d = await b.load(info.id).catch(() => null);
+        const d = await b.load(info.id).catch(() => {
+          failed = true;
+          return null;
+        });
         if (!current()) return;
         if (d && (d.meta.project ?? '').trim() === project) others.push(d);
       }
     // Another board opened (or another read started) meanwhile: this one is out of date.
     if (!current() || ticket !== projectRead || useStore.getState().doc.id !== doc.id) return;
+    reading = failed ? 'failed' : 'done';
     set({ others });
+    if (failed && unsent.size) rereadLater();
     reconcile();
   }
 
@@ -1427,7 +1438,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // The list may have been read anew meanwhile: only the boards seen here change in it.
     const found = (d: Doc | null | undefined): d is Doc => !!d;
     set((st) => ({ others: st.others.map((d) => (seen.has(d.id) ? seen.get(d.id) : d)).filter(found) }));
-    if (failed) return rereadLater();
+    if (failed || reading === 'failed') return rereadLater();
+    if (reading === 'pending') return;
     rereads = 0;
     const copies = catalog([...seen.values()].filter(found));
     for (const [key, edit] of sent)
@@ -1465,6 +1477,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   function followProject(s: State, prev: State): void {
     if (s.doc.id !== prev.doc.id || (s.doc.meta.project ?? '') === (prev.doc.meta.project ?? '')) return;
     projectRead++;
+    reading = 'pending';
     clearTimeout(projectTimer);
     projectTimer = window.setTimeout(() => void readProject(), 600);
   }
