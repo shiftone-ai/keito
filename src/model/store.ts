@@ -632,7 +632,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     };
   });
 
-  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (reading !== 'done' || pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
+  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (useStore.getState().saving === 'conflict' || reading !== 'done' || pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
   const edits = localEdits({ get: useStore.getState, set, checkpoint });
 
   /** The target of a board in this machine's store (see show): the boards folder, or this browser. */

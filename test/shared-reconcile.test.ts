@@ -270,6 +270,20 @@ describe('one device shown in two windows', () => {
     nothingLost(w, [[w.s, { text: 'mine' }], [other, theirs]]);
   });
 
+  it('is asked about when the page closes with the question still open, though the board itself is saved', async () => {
+    const w = await start(board('aaa'), board('bbb'));
+    w.s().updateNode('n1', { text: 'mine' });
+    await wait(600);
+    expect(w.names('aaa')).toEqual(['mine']);
+    w.box.kept.set('bbb', { doc: board('bbb', [shared({ text: 'theirs', sharedAt: Date.now() })]), serial: 9 });
+    await wait(3000);
+    expect(w.s().saving).toBe('conflict');
+    const preventDefault = vi.fn();
+    page.listeners.beforeunload({ preventDefault });
+    expect(preventDefault).toHaveBeenCalled();
+    expect(w.names('aaa', 'bbb')).toEqual(['mine', 'theirs']);
+  });
+
   it('takes the version of the window told to keep its own, on every board', async () => {
     const w = await start(board('aaa'), board('bbb'));
     const other = await w.windowOn('bbb');
