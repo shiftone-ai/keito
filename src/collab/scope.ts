@@ -37,7 +37,8 @@ export type Attribute = (typeof ATTRIBUTES)[SharedType][number];
  * names). Written whole only when the node is put on the board: a whole new text put in place of one
  * someone else is typing into would lose their letters. Afterwards it is changed only by typing into
  * it (see typing.ts), as the board does with a node's text and a line's label, and the inspector
- * with each of them; never by setting it whole (see `rewriting`). A port's name and a line's texts
+ * with each of them, or by the part a cell of the lists changed (see heldTexts.ts); never by setting
+ * it whole (see `rewriting`). A port's name and a line's texts
  * (LINE_TEXTS) are kept the same way.
  */
 export const WRITTEN_ONCE: Partial<Record<SharedType, readonly string[]>> = {
@@ -78,7 +79,7 @@ export const LINE_TEXTS = ['label', 'note'] as const;
  * An edit a board can be asked for besides changing its nodes: picking a tool, typing text in on the
  * board (`typing`), setting whole a text typed by hand (`rewriting`: a name, a note or a label
  * filled in a cell of the lists, a picture's name taken from its file; where it is not taken, the
- * inspector's fields type into the text instead), making copies (duplicating, pasting), the order
+ * inspector's fields type into the text and a cell changes a part of it instead), making copies (duplicating, pasting), the order
  * things are drawn or listed in (nodes, a device's ports), the board's settings, pictures, a device
  * being one with devices on other boards (or software running on one), tidying the board up,
  * comments, and taking the board off.
@@ -106,5 +107,5 @@ export const SHARED_KINDS: readonly BoardKind[] = ['system', 'software', 'free']
 
 /** The above as the screen says it, and what it says when a shared board turns an edit away. */
 export const NOT_TAKEN = '共有中のボードでは、まだこの編集はできません';
-export const SHARED_SO_FAR = '図形・テキスト・機材・画像を置く・動かす・色などを変える・消す・複製する・貼り付ける操作と、ボードの上とインスペクタでの文字の入力、線・ポートの追加・つなぎ替え・削除、重なり順とポート・表の並び順、ほかのボードとの機材の共有と動作ホスト';
-export const NOT_SHARED_YET = '表での名称や備考などの入力、ボードの設定';
+export const SHARED_SO_FAR = '図形・テキスト・機材・画像を置く・動かす・色などを変える・消す・複製する・貼り付ける操作と、ボードの上・インスペクタ・表での文字の入力、線・ポートの追加・つなぎ替え・削除、重なり順とポート・表の並び順、ほかのボードとの機材の共有と動作ホスト';
+export const NOT_SHARED_YET = 'ボードの設定';

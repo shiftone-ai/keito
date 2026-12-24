@@ -205,6 +205,62 @@ test('a device’s name, note and port names typed in the inspector are on the b
   expect((await device(a, 'PC-1').boundingBox())!.x).toBe((await device(b, 'PC-1').boundingBox())!.x);
 });
 
+/** A cell of a row of the list on show, by its column's heading. */
+async function cell(page: Page, row: number, heading: string): Promise<Locator> {
+  const headings = await page.locator('.lists thead th').allInnerTexts();
+  return page.locator('.lists tbody tr').nth(row).locator('td').nth(headings.indexOf(heading));
+}
+async function openList(page: Page, list: string): Promise<void> {
+  await page.locator('.topbar-end button', { hasText: '機材・ケーブル表' }).click();
+  await page.locator('.lists .tabs button', { hasText: list }).click();
+}
+
+test('a name and a note filled in the equipment list go to every device of the row, beside what the other browser typed into one of them while the cell was open', async ({ browser }) => {
+  const [a, b] = await Promise.all([openLink(browser), openLink(browser)]);
+  await putDevice(a, 'PC', 0, -200);
+  await clickOn(a, device(a, 'PC'));
+  await a.keyboard.press('ControlOrMeta+d');
+  await expect(device(b, 'PC')).toHaveCount(2);
+  await clickOn(b, device(b, 'PC').first());
+
+  await openList(a, '機材リスト');
+  await (await cell(a, 0, '名称')).click();
+  const input = a.locator('.lists td input');
+  await expect(input).toHaveValue('PC');
+  await a.keyboard.press('Home');
+  await a.keyboard.type('主');
+  await focusAt(field(b, '名称'));
+  await b.keyboard.type('-1');
+  await expect(device(a, 'PC-1')).toHaveCount(1);
+  await expect(input).toHaveValue('主PC');
+  await a.keyboard.press('Enter');
+  for (const page of [a, b]) {
+    await expect(device(page, '主PC')).toHaveCount(1);
+    await expect(device(page, '主PC-1')).toHaveCount(1);
+  }
+  await expect(field(b, '名称')).toHaveValue('主PC-1');
+  await expect(a.locator('.lists tbody tr')).toHaveCount(3);
+
+  await a.keyboard.press('ControlOrMeta+z');
+  await expect(device(b, 'PC')).toHaveCount(1);
+  await expect(device(b, 'PC-1')).toHaveCount(1);
+  await field(b, '名称').press('End');
+  await b.keyboard.press('Backspace');
+  await b.keyboard.press('Backspace');
+  await expect(a.locator('.lists tbody tr')).toHaveCount(2);
+
+  await (await cell(a, 0, '備考')).click();
+  await a.keyboard.type('予備');
+  await a.keyboard.press('Enter');
+  await expect(await cell(a, 0, '備考')).toHaveText('予備');
+  await expect(field(b, '備考')).toHaveValue('予備');
+  await b.keyboard.press('Escape');
+  await openList(b, '機材リスト');
+  await expect(await cell(b, 0, '備考')).toHaveText('予備');
+  await expect(b.locator('.lists tbody tr')).toHaveCount(2);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+});
+
 test('a cable’s label and note typed in the inspector by two browsers are on the board and in the cable list of both, and a legend takes its heading and the name of the cable’s row', async ({ browser }) => {
   const [a, b] = await Promise.all([openLink(browser), openLink(browser)]);
   await putDevice(a, 'PC', -250, 120);
@@ -255,6 +311,13 @@ test('a cable’s label and note typed in the inspector by two browsers are on t
   await a.keyboard.press('Escape');
   await expect(b.locator('#canvas').getByText('凡例（本番）')).toHaveCount(1);
   await expect(b.locator('#canvas').getByText('映像の線')).toHaveCount(1);
+
+  await openList(a, 'ケーブルリスト');
+  await (await cell(a, 0, 'ラベル')).click();
+  await a.keyboard.press('End');
+  await a.keyboard.type(' 1');
+  await a.keyboard.press('Enter');
+  await expect(field(b, '文（改行できます）')).toHaveValue('主 本線 1');
   await saved(a);
   expect([...a.errors, ...b.errors]).toEqual([]);
 });

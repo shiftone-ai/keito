@@ -74,6 +74,13 @@ export function deltaBetween(before: string, after: string, caret: number): Text
   return out;
 }
 
+/** The change that turns `before` into `after`: what lies between their common start and, past it, their common end. */
+export function changedPart(before: string, after: string): TextDelta {
+  let same = 0;
+  while (same < before.length && before[same] === after[same]) same++;
+  return deltaBetween(before, after, same + Math.max(0, after.length - before.length));
+}
+
 /**
  * `delta` made to follow `first`, both made to the same text: the same change, made to the text
  * `first` turned it into. Where both put characters at one place, those of `first` stay before

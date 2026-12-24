@@ -306,6 +306,17 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
       // Nothing of it is kept here: a return to it goes through its project.
       keepSteps: () => {},
       typeInto: (at, joins) => (board && !viewer() ? project.typeInto(board, at, joins) : null),
+      holdTexts(ats) {
+        const held = board ? project.holdTexts(board, ats) : null;
+        if (!held) return null;
+        return {
+          change(by) {
+            host.commitOperation();
+            held.change(by);
+          },
+          release: held.release,
+        };
+      },
       growSharedText(id, height) {
         if (!board || looking()) return;
         const n = base.nodes.find((n) => n.id === id);

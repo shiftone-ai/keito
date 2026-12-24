@@ -15,7 +15,7 @@ import { fitLegends } from './legend';
 import { drawingOf, entryFor, fingerprint, sameBoard, stillIn, thin } from './history';
 import { localSaving } from './saving';
 import type { StoreAction, Target } from './target';
-import type { TextAt, TextSession } from './target';
+import type { HeldTexts, TextAt, TextSession } from './target';
 import { create } from 'zustand';
 import { type Backend, type BoardInfo, Conflict, Gone, type TrashedBoard, type Unsaved, connect, dropUnsaved, externalize, inlineImages, localBoards, unsavedOf } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
@@ -183,6 +183,8 @@ export interface State {
   setEditing(id: string | null): void;
   /** Type into a text of the board on screen character by character (see Edits.typeInto); null where the field holds it until it is written whole, or on an older state on screen. */
   typeInto(at: TextAt, joins: boolean): TextSession | null;
+  /** Hold texts of the board on screen to change them together (see Edits.holdTexts). */
+  holdTexts(ats: readonly TextAt[]): HeldTexts | null;
   /** Grow a shared node for text received during editing (see Edits.growSharedText). */
   growSharedText(id: string, height: number): void;
   setPanel(panel: Panel): void;
@@ -413,6 +415,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (typed && !editing) target.local?.reconcile();
       },
       typeInto: (at, joins) => (get().viewing ? null : target.edits.typeInto(at, joins)),
+      holdTexts: (ats) => (get().viewing ? null : target.edits.holdTexts(ats)),
       growSharedText: (id, height) => {
         const s = get();
         if (!s.viewing && s.editing === id) target.edits.growSharedText(id, height);
