@@ -48,7 +48,7 @@ export function versionedDisk(boards: Doc[]) {
       assets: false,
       watch: (hear) => { watchers.set(hear, backend); return () => { watchers.delete(hear); }; },
       assetUrl: (_, src) => src,
-      keepsExitSave: false,
+      fitsExitSave: () => true,
       exitSave: (doc, on) => void backend.save(doc, false, on).catch(() => {}),
       serialOf: (id) => known.get(id),
       list: async () => [...kept.values()].map(({ doc }) => ({ id: doc.id, title: doc.meta.title, updated: 0, project: doc.meta.project || undefined, kind: doc.kind })),

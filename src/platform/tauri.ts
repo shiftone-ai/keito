@@ -100,7 +100,7 @@ function desktopBackend(): Backend {
     },
     assetUrl: (boardId, src) => (src.startsWith('asset:') ? `${ASSETS}${boardId}/${src.slice('asset:'.length)}` : src),
     // The window waits for the last write as it closes (see below), so nothing is left to the last moment.
-    keepsExitSave: true,
+    fitsExitSave: () => true,
     exitSave: (doc: Doc, base) => void desktop.save(doc, false, base).catch(() => {}),
     // Not the web view's IndexedDB: kept there, a shared project would be said to be kept on this device, with nothing yet to open it from again (#25).
     device: null,

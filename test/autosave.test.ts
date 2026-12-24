@@ -28,7 +28,7 @@ function flaky(board: Doc) {
     mode: 'server',
     assets: false,
     assetUrl: (_, src) => src,
-    keepsExitSave: true,
+    fitsExitSave: () => true,
     exitSave: () => {},
     list: async () => [...kept.values()].map((d) => ({ id: d.id, title: d.meta.title, updated: 0 })),
     load: async (id) => kept.get(id) ?? null,

@@ -195,10 +195,9 @@ export function localSaving(host: SavingHost): LocalSaving {
   };
 
   /**
-   * Closing within the autosave delay: a store sure to keep what is written as the page goes gets it
-   * then (see exit). Any other may refuse it with nobody left to tell (changed or deleted elsewhere,
-   * the news not here yet), so the browser asks and the changes are written meanwhile; so it does for
-   * changes that cannot be written at all.
+   * Closing within the autosave delay: what the store can take as the page goes is written then (see
+   * exit); a board it cannot, or changes that cannot be written at all (changed or deleted
+   * elsewhere, a failed write), make the browser ask before they are lost.
    */
   function closing(): boolean {
     const doc = unsaved();
@@ -210,7 +209,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     const stuck = ['conflict', 'gone', 'error'].includes(host.get().saving);
     // A write still under way: the one sent on leaving would be made on the version before it and be
     // refused, the last edits lost. The page asks, and finishes writing meanwhile.
-    if (!stuck && !inFlight && b.keepsExitSave) return false;
+    if (!stuck && !inFlight && b.fitsExitSave(doc)) return false;
     if (!stuck) void flush();
     return true;
   }

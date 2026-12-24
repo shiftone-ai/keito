@@ -107,8 +107,6 @@ describe('a shared device edited on one board', () => {
   it('is not asked about when the page closes with no other board in the project', async () => {
     const w = await start(board('aaa'));
     w.s().updateNode('n1', { text: 'new' });
-    await wait(600);
-    expect(w.names('aaa')).toEqual(['new']);
     expect(w.closing()).toBe(false);
   });
 
