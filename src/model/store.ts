@@ -1324,11 +1324,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     pullIn();
     const now = useStore.getState();
     const mine = leading(now.doc, fellows(now));
-    if (fellows(now).some((d) => pull(d, mine) !== d)) return schedulePush();
+    const copies = catalog(fellows(now));
+    if (fellows(now).some((d) => pull(d, mine, copies) !== d)) return schedulePush();
     if (reading !== 'done') return;
     rereads = 0;
     // Whoever wrote them there, the edits every other board has are sent.
-    const copies = catalog(fellows(now));
     unsent.forEach((edit, key) => !copies.some((e) => e.node.shared === key && lacks(e.node, edit)) && unsent.delete(key));
   }
 
@@ -1466,6 +1466,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const current = scope();
     const project = s.doc.meta.project?.trim();
     const mine = leading(s.doc, fellows(s));
+    const copies = catalog(fellows(s));
     const seen = new Map<string, Doc | null>();
     const before = letGo;
     let failed = false;
@@ -1480,7 +1481,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           seen.set(d.id, null);
           continue;
         }
-        const next = pull(fresh, mine);
+        const next = pull(fresh, mine, copies);
         if (next !== fresh) await b.save(next);
         seen.set(d.id, next);
       } catch (e) {

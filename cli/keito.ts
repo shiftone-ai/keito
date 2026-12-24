@@ -170,12 +170,13 @@ function shareOut(doc: Doc): void {
   const project = doc.meta.project?.trim();
   if (!project) return;
   const mine = catalog([doc]);
+  const copies = catalog(projectBoards(doc));
   for (const info of boards.list()) {
     if (info.id === doc.id || (info.project ?? '').trim() !== project) continue;
     const raw = boards.read(info.id);
     const other = readBoard(raw);
     if (!other) continue;
-    const next = pull(other, mine);
+    const next = pull(other, mine, copies);
     if (next === other) continue;
     try {
       // Changed from another board, it keeps its state before in its own history too.
