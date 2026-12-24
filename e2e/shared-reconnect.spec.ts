@@ -163,6 +163,46 @@ test('a project opened with a viewer invite opens again offline after the browse
   }
 });
 
+test('a project last opened to edit is only looked at once the server lets a viewer in, and no longer opens offline once that invite is revoked', async ({ baseURL }) => {
+  const viewer = administer(data, (store) => store.addGrant(project, 'viewer'));
+  const link = (credential: string) => `/#/s/${project}?${new URLSearchParams({ server: server.url, token: credential })}`;
+  const state = (page: Page) => page.locator('.save-state');
+  const rectTool = (page: Page) => page.locator('.toolbar button[aria-label="四角"]');
+  const told: string[] = [];
+  let { context, page } = await launch(baseURL, told);
+  await page.goto(link(token));
+  await expect(state(page)).toHaveText('共同編集先に保存済み');
+  await context.close();
+  const { port } = server;
+  await server.kill();
+
+  ({ context, page } = await launch(baseURL, told));
+  await page.goto(link(viewer.token));
+  await expect(state(page)).toHaveText('オフライン');
+  await expect(rectTool(page)).toHaveCount(1);
+  server = await startServer(data, port);
+  await expect(state(page)).toHaveText('閲覧のみ', { timeout: 30_000 });
+  await expect(rectTool(page)).toHaveCount(0);
+  await context.close();
+
+  administer(data, (store) => store.revokeGrant(viewer.id));
+  ({ context, page } = await launch(baseURL, told));
+  await page.goto(`/#/s/${project}`);
+  await expect.poll(() => told.join('\n')).toMatch(/招待は取り消されました/);
+  await context.close();
+  await server.kill();
+
+  told.length = 0;
+  ({ context, page } = await launch(baseURL, told));
+  try {
+    await page.goto(`/#/s/${project}`);
+    await expect.poll(() => told.join('\n')).toMatch(/共同編集先に接続できません/);
+    await expect(page.locator('.board-switch')).not.toHaveText(/（共有中）/);
+  } finally {
+    await context.close();
+  }
+});
+
 test('a word typed offline is one unsent change in the top bar, and in the band once the invite is revoked, where the participants are no longer offered', async ({ baseURL }) => {
   const { context, page } = await launch(baseURL, []);
   try {
