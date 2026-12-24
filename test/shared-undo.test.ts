@@ -1,50 +1,9 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Backend } from '../src/platform/storage';
-import type { DeviceNode, Doc } from '../src/model/types';
-import { blank } from './helpers';
-import { stubPage, versionedDisk } from './page';
+import { describe, expect, it } from 'vitest';
+import type { Doc } from '../src/model/types';
+import { at, board, device, editorWindows, pc, shared, wait } from './windows';
 
-let page: ReturnType<typeof stubPage>;
-const open: { dispose(): void }[] = [];
-beforeAll(() => void (page = stubPage()));
-afterEach(() => {
-  open.splice(0).forEach((s) => s.dispose());
-  vi.restoreAllMocks();
-});
-afterAll(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
-const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-const pc = (doc: Doc) => doc.nodes.find((n) => n.id === 'n1') as DeviceNode | undefined;
-const shared = (p: Partial<DeviceNode> = {}): DeviceNode => ({ id: 'n1', type: 'device', x: 0, y: 0, w: 160, h: 0, text: 'old', ip: 'old', maker: '', model: '', category: '', note: '', ports: [], shared: 'pc', sharedAt: 1, ...p });
-const other = (p: Partial<DeviceNode> = {}): DeviceNode => shared({ id: 'n2', text: 'own', shared: undefined, sharedAt: undefined, ...p });
-const board = (id: string, nodes = [shared()], project = 'P'): Doc => ({ ...blank(id), meta: { title: id, project }, nodes });
-
-/** A folder with a window on the first of `boards`. */
-async function start(...boards: Doc[]) {
-  const { createEditSession } = await import('../src/model/store');
-  const { backend, box, another } = versionedDisk(boards);
-  const windowOn = async (id: string, on: Backend) => {
-    const session = createEditSession({ page: true, device: null, pictures: null });
-    open.push(session);
-    page.storage.set('keito:current', id);
-    await session.boot(on);
-    await wait(500);
-    return session.useStore.getState;
-  };
-  const file = (id: string) => box.kept.get(id)!.doc;
-  /** Write a board as the command line would, on the version the file has now. */
-  const elsewhere = (id: string, change: (d: Doc) => Doc) => {
-    const { doc, serial } = box.kept.get(id)!;
-    box.kept.set(id, { doc: change(doc), serial: serial + 1 });
-    box.notify({ id, serial: serial + 1 });
-  };
-  return { file, elsewhere, s: await windowOn(boards[0].id, backend), windowOn: (id: string) => windowOn(id, another()), names: (...ids: string[]) => ids.map((id) => pc(file(id))?.text) };
-}
-
-const at = (doc: Doc, id: string) => doc.nodes.find((n) => n.id === id)?.x;
+const start = editorWindows();
+const other = () => device('n2', { text: 'own' });
 
 describe('the undo steps of a board', () => {
   it('stay when a shared device was edited on another board, which keeps its new name', async () => {
@@ -59,7 +18,7 @@ describe('the undo steps of a board', () => {
     await wait(500);
     w.s().undo();
     await wait(3000);
-    expect(at(w.s().doc, 'n2')).toBe(0);
+    expect(at(w.s().doc, 'n2')?.x).toBe(0);
     expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
   });
 
@@ -73,7 +32,7 @@ describe('the undo steps of a board', () => {
     expect(pc(w.s().doc)?.text).toBe('new');
     w.s().undo();
     await wait(3000);
-    expect(at(w.s().doc, 'n2')).toBe(0);
+    expect(at(w.s().doc, 'n2')?.x).toBe(0);
     expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
   });
 
@@ -86,12 +45,12 @@ describe('the undo steps of a board', () => {
     expect(pc(w.s().doc)?.text).toBe('new');
     w.s().undo();
     await wait(2000);
-    expect(at(w.file('aaa'), 'n2')).toBe(0);
+    expect(at(w.file('aaa'), 'n2')?.x).toBe(0);
     expect(w.names('aaa')).toEqual(['new']);
   });
 
   it('stay on a software board when the device its software runs on was renamed', async () => {
-    const app = shared({ id: 'app', text: 'app', shared: undefined, sharedAt: undefined, runsOn: 'pc' });
+    const app = device('app', { runsOn: 'pc' });
     const w = await start({ ...board('sss', [app, other()]), kind: 'software' }, board('aaa'));
     w.s().updateNode('n2', { x: 5 });
     await wait(1500);
@@ -103,8 +62,8 @@ describe('the undo steps of a board', () => {
     await wait(500);
     w.s().undo();
     await wait(2000);
-    expect(at(w.file('sss'), 'n2')).toBe(0);
-    expect(w.file('sss').nodes.find((n) => n.id === 'app')).toMatchObject({ host: 'new' });
+    expect(at(w.file('sss'), 'n2')?.x).toBe(0);
+    expect(at(w.file('sss'), 'app')).toMatchObject({ host: 'new' });
   });
 
   it('are let go of when anything else of the board was changed elsewhere', async () => {
@@ -117,7 +76,7 @@ describe('the undo steps of a board', () => {
     await wait(500);
     w.s().openBoard('aaa');
     await wait(500);
-    expect(at(w.s().doc, 'n1')).toBe(9);
+    expect(at(w.s().doc, 'n1')?.x).toBe(9);
     expect(w.s().past).toEqual([]);
   });
 

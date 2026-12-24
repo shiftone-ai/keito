@@ -1,41 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Backend } from '../src/platform/storage';
-import type { DeviceNode, Doc } from '../src/model/types';
-import { blank } from './helpers';
-import { stubPage, versionedDisk } from './page';
+import { describe, expect, it, vi } from 'vitest';
+import type { Doc } from '../src/model/types';
+import { board, editorWindows, pc, shared, wait } from './windows';
 
-let page: ReturnType<typeof stubPage>;
-const open: { dispose(): void }[] = [];
-beforeAll(() => void (page = stubPage()));
-afterEach(() => {
-  open.splice(0).forEach((s) => s.dispose());
-  vi.restoreAllMocks();
-});
-afterAll(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
-const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
-const pc = (doc: Doc) => doc.nodes.find((n) => n.id === 'n1') as DeviceNode | undefined;
-const shared = (p: Partial<DeviceNode> = {}): DeviceNode => ({ id: 'n1', type: 'device', x: 0, y: 0, w: 160, h: 0, text: 'old', ip: 'old', maker: '', model: '', category: '', note: '', ports: [], shared: 'pc', sharedAt: 1, ...p });
-const board = (id: string, nodes = [shared()], project = 'P'): Doc => ({ ...blank(id), meta: { title: id, project }, nodes });
-
-/** A folder with a window on the first of `boards`. */
-async function start(...boards: Doc[]) {
-  const { createEditSession } = await import('../src/model/store');
-  const { backend, box, another } = versionedDisk(boards);
-  const windowOn = async (id: string, on: Backend) => {
-    const session = createEditSession({ page: true, device: null, pictures: null });
-    open.push(session);
-    page.storage.set('keito:current', id);
-    await session.boot(on);
-    await wait(500);
-    return session.useStore.getState;
-  };
-  const file = (id: string) => box.kept.get(id)!.doc;
-  return { box, backend, file, s: await windowOn(boards[0].id, backend), windowOn: (id: string) => windowOn(id, another()), names: (...ids: string[]) => ids.map((id) => pc(file(id))?.text) };
-}
+const start = editorWindows();
 
 describe('a shared device edited on one board', () => {
   it('reaches the other boards though they were still being read', async () => {
@@ -78,8 +45,7 @@ describe('a shared device edited on one board', () => {
   it('goes nowhere once let go of for the version written elsewhere', async () => {
     const w = await start(board('aaa'), board('bbb'));
     w.s().updateNode('n1', { text: 'mine' });
-    w.box.kept.set('aaa', { doc: { ...board('aaa'), meta: { title: 'elsewhere', project: 'P' } }, serial: 9 });
-    w.box.notify({ id: 'aaa', serial: 9 });
+    w.elsewhere('aaa', (d) => ({ ...d, meta: { ...d.meta, title: 'elsewhere' } }));
     await wait(2000);
     expect(w.s().saving).toBe('conflict');
     w.s().resolveConflict('reload');
@@ -90,9 +56,7 @@ describe('a shared device edited on one board', () => {
   it('is asked about when the page closes before the other boards have it', async () => {
     const w = await start(board('aaa'), board('bbb'));
     w.s().updateNode('n1', { text: 'new' });
-    const preventDefault = vi.fn();
-    page.listeners.beforeunload({ preventDefault });
-    expect(preventDefault).toHaveBeenCalled();
+    expect(w.closing()).toBe(true);
     await wait(100);
     expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
   });
