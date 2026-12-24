@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type Hit, hitRect, matchRange, searchDoc } from '../model/search';
-import { showRect, useStore } from '../model/store';
+import { showRect, shownDoc, useStore } from '../model/store';
 import { composing } from './keys';
 
 /** ⌘F, from anywhere on the board. */
@@ -45,7 +45,7 @@ function Sample({ hit }: { hit: Hit }) {
  * closes. Words still being converted by the IME are left alone until they are confirmed.
  */
 export function SearchBar() {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [typed, setTyped] = useState('');
@@ -78,7 +78,7 @@ export function SearchBar() {
   const pick = (hit: Hit | undefined) => {
     if (!hit) return;
     useStore.getState().select([hit.id]);
-    const r = hitRect(useStore.getState().doc, hit.id);
+    const r = hitRect(shownDoc(useStore.getState()), hit.id);
     if (r) showRect(r);
   };
   const move = (i: number) => {

@@ -10,7 +10,7 @@ import { STRONG } from '../model/signals';
 import { kindOf } from '../model/kinds';
 import { lookingNote, lookingOnly } from '../collab/role';
 import { NOT_TAKEN } from '../collab/scope';
-import { type Placing, boardScope, duplicateInPlace, say, storeImage, takesIn, useStore } from '../model/store';
+import { type Placing, boardScope, duplicateInPlace, say, storeImage, takesIn, shownDoc, useStore } from '../model/store';
 import { type Doc, type EdgeEnd, type Node, type Pt, type Rect, hasText } from '../model/types';
 import { isImageFile, readImageFile } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
@@ -120,13 +120,13 @@ export function placeDrag(make: () => Placing, click?: () => void) {
 export function insertNode(kind: CreateKind, at?: Pt, rect?: Rect): string {
   const s = st();
   const p = at ?? viewCenter();
-  const n = makeNode(kind, snap(p.x), snap(p.y), allIds(s.doc), kind === 'sequence' ? SEQUENCE_SAMPLE : '');
+  const n = makeNode(kind, snap(p.x), snap(p.y), allIds(shownDoc(s)), kind === 'sequence' ? SEQUENCE_SAMPLE : '');
   n.x = snap(n.x);
   n.y = snap(n.y);
   if (rect && kind !== 'sequence') Object.assign(n, { x: snap(rect.x), y: snap(rect.y), w: Math.max(MIN.w, snap(rect.w)), h: Math.max(MIN.h, snap(rect.h)) });
   if (!at && kind !== 'frame') {
     // Toolbar inserts step down until they no longer cover an existing node.
-    const taken = s.doc.nodes.filter((m) => m.type !== 'frame').map(nodeRect);
+    const taken = shownDoc(s).nodes.filter((m) => m.type !== 'frame').map(nodeRect);
     for (let i = 0; i < 30 && taken.some((r) => intersects(r, nodeRect(n))); i++) n.y += 40;
   }
   // Frames go to the back so they never cover what they contain.
@@ -147,14 +147,14 @@ export function insertNode(kind: CreateKind, at?: Pt, rect?: Rect): string {
  */
 export function insertText(text: string): void {
   const s = st();
-  if (!kindOf(s.doc).tools.includes('text')) return;
+  if (!kindOf(shownDoc(s)).tools.includes('text')) return;
   if (!takesIn(s)('text')) return say(lookingOnly(s) ? lookingNote(s) : NOT_TAKEN);
   const p = viewCenter();
-  const n = makeNode('text', snap(p.x), snap(p.y), allIds(s.doc), text);
+  const n = makeNode('text', snap(p.x), snap(p.y), allIds(shownDoc(s)), text);
   n.h = Math.max(n.h, textHeightFor(n, text));
   // Like a toolbar insert, it steps down until it no longer covers what is drawn there (with room
   // for the tags beside ports and above boxes).
-  const taken = s.doc.nodes.filter((m) => m.type !== 'frame' && !isUnderlay(m)).map((m) => {
+  const taken = shownDoc(s).nodes.filter((m) => m.type !== 'frame' && !isUnderlay(m)).map((m) => {
     const r = nodeRect(m);
     return { x: r.x - 24, y: r.y - 24, w: r.w + 48, h: r.h + 48 };
   });
@@ -170,7 +170,7 @@ let casual: string | null = null;
 
 /** Double-click on the board drops a box to type in, on a board whose tools have boxes. */
 function dropBox(p: Pt): void {
-  if (!kindOf(st().doc).tools.includes('rect')) return;
+  if (!kindOf(shownDoc(st())).tools.includes('rect')) return;
   casual = insertNode('rect', p);
 }
 
@@ -202,7 +202,7 @@ export async function insertImages(files: File[], at?: Pt): Promise<void> {
       img.src = await storeImage(img.src);
       if (!current()) return calledOff();
       const s = st();
-      const n = makeImage(allIds(s.doc), img, x, p.y);
+      const n = makeImage(allIds(shownDoc(s)), img, x, p.y);
       x += n.w + 20;
       s.mutate((d) => ({ ...d, nodes: [...d.nodes, n] }));
       ids.push(n.id);
@@ -262,13 +262,13 @@ function spawnRect(doc: Doc, src: Node, side: Dir): Rect {
 /** Create the next step of a flow next to `id`, connected, and start typing into it. */
 export function spawnFrom(id: string, side: Dir): void {
   const s = st();
-  const src = s.doc.nodes.find((n) => n.id === id);
+  const src = shownDoc(s).nodes.find((n) => n.id === id);
   if (!src || !canConnect(src)) return;
-  const taken = allIds(s.doc);
+  const taken = allIds(shownDoc(s));
   const kind: CreateKind = src.type === 'shape' ? src.shape : src.type;
   // The next step inherits the look of the one it grows from.
   const look = src.type === 'shape' ? { fill: src.fill, dash: src.dash } : {};
-  const n = { ...makeNode(kind, 0, 0, taken, '', src.type === 'text' ? undefined : src.color), ...look, ...spawnRect(s.doc, src, side) };
+  const n = { ...makeNode(kind, 0, 0, taken, '', src.type === 'text' ? undefined : src.color), ...look, ...spawnRect(shownDoc(s), src, side) };
   const edge = makeEdge(taken, { node: src.id }, { node: n.id }, 'flow');
   s.mutate((d) => ({ ...d, nodes: [...d.nodes, n], edges: [...d.edges, edge] }));
   s.select([n.id]);
@@ -287,7 +287,7 @@ function neededHeight(n: Node, text: string): number | null {
 export function Canvas() {
   const looking = useStore(lookingOnly);
   const svgRef = useRef<SVGSVGElement>(null);
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const view = useStore((s) => s.view);
   const selection = useStore((s) => s.selection);
   const foundIds = useStore((s) => s.found);
@@ -457,9 +457,9 @@ export function Canvas() {
     e.preventDefault();
     if (inGesture() || st().editing) return;
     const s = st();
-    const hit = nodeAt(s.doc, world(e));
+    const hit = nodeAt(shownDoc(s), world(e));
     if (hit && !s.selection.includes(hit.id)) s.select([hit.id]);
-    else if (!hit && !s.selection.some((id) => s.doc.edges.some((x) => x.id === id))) s.select([]);
+    else if (!hit && !s.selection.some((id) => shownDoc(s).edges.some((x) => x.id === id))) s.select([]);
     const r = svgRef.current!.getBoundingClientRect();
     setMenuAt({ x: e.clientX - r.left, y: e.clientY - r.top });
   };
@@ -518,7 +518,7 @@ export function Canvas() {
     // Alt-drag leaves the originals behind and drags fresh copies, made once the pointer moves: a
     // mere Alt-click copies nothing.
     const dup = e.altKey && sel.includes(n.id);
-    const now = st().doc;
+    const now = shownDoc(st());
     const ids = new Set(sel);
     const orig = new Map<string, Pt>();
     for (const m of now.nodes) {
@@ -555,10 +555,10 @@ export function Canvas() {
     const s = st();
     if (s.editing || tool !== 'select' || lookingOnly(s)) return;
     const p = world(e);
-    const n = nodeAt(s.doc, p);
+    const n = nodeAt(shownDoc(s), p);
     const tol = 8 / s.view.k;
-    const edge = s.doc.edges.find((x) => {
-      const pts = routeEdges(s.doc).get(x.id) ?? [];
+    const edge = shownDoc(s).edges.find((x) => {
+      const pts = routeEdges(shownDoc(s)).get(x.id) ?? [];
       return pts.some((a, i) => i > 0 && distToSegment(p, pts[i - 1], a) < tol);
     });
     const id = n && hasText(n) && n.type !== 'frame' ? n.id : (edge?.id ?? (n?.type === 'frame' && p.y < n.y + frameTitleHeight(n) ? n.id : null));
@@ -602,7 +602,7 @@ export function Canvas() {
   const takePort = (e: RPointerEvent, end: EdgeEnd, at: Pt) => {
     const w = world(e);
     let best = { end, at, d: Math.hypot(at.x - w.x, at.y - w.y) };
-    const n = st().doc.nodes.find((x) => x.id === end.node);
+    const n = shownDoc(st()).nodes.find((x) => x.id === end.node);
     if (n?.type === 'device')
       for (const q of n.ports) {
         const p = portPos(n, q.id);
@@ -622,11 +622,11 @@ export function Canvas() {
   /** Snap the dragged node's edges / centre to those of its neighbours; falls back to the grid. */
   const smartSnap = (d: Extract<Drag, { kind: 'move' }>, dx: number, dy: number, free: boolean) => {
     const s = st();
-    const lead = s.doc.nodes.find((n) => n.id === d.lead)!;
+    const lead = shownDoc(s).nodes.find((n) => n.id === d.lead)!;
     const o = d.orig.get(d.lead)!;
     const { w, h } = nodeRect(lead);
     const tol = 6 / s.view.k;
-    const others = s.doc.nodes.filter((n) => !d.orig.has(n.id) && n.type !== 'frame').map(nodeRect);
+    const others = shownDoc(s).nodes.filter((n) => !d.orig.has(n.id) && n.type !== 'frame').map(nodeRect);
     const axis = (pos: number, size: number, targets: (r: Rect) => number[]): { delta: number; guide?: number } => {
       let best: { delta: number; guide?: number } | null = null;
       for (const r of others) {
@@ -642,12 +642,12 @@ export function Canvas() {
     // A cable to a node that stays put: bring the two ports level, so the cable runs dead straight.
     // Ports sit at odd offsets inside a device, so neither the grid nor edge alignment gets them there.
     let level: { delta: number; guide: number } | null = null;
-    const byId = new Map(s.doc.nodes.map((n) => [n.id, n]));
+    const byId = new Map(shownDoc(s).nodes.map((n) => [n.id, n]));
     const levelOf = (n: Node, end: EdgeEnd, at: Pt): number => {
       const port = n.type === 'device' && end.port ? portPos({ ...n, ...at }, end.port) : null;
       return port ? port.y : at.y + nodeRect(n).h / 2;
     };
-    for (const edge of s.doc.edges) {
+    for (const edge of shownDoc(s).edges) {
       const fromMoves = d.orig.has(edge.from.node);
       if (fromMoves === d.orig.has(edge.to.node) || (!edge.from.port && !edge.to.port)) continue;
       const [mine, theirs] = fromMoves ? [edge.from, edge.to] : [edge.to, edge.from];
@@ -679,21 +679,21 @@ export function Canvas() {
       s.setView({ ...s.view, x: d.vx + e.clientX - d.sx, y: d.vy + e.clientY - d.sy });
       return;
     }
-    if (lostTarget(s.doc, d)) return onCancel();
+    if (lostTarget(shownDoc(s), d)) return onCancel();
     const p = world(e);
     if (d.kind === 'marquee') {
       const rect = { x: Math.min(d.start.x, p.x), y: Math.min(d.start.y, p.y), w: Math.abs(p.x - d.start.x), h: Math.abs(p.y - d.start.y) };
       setGhost({ kind: 'marquee', rect });
-      const hit = s.doc.nodes.filter((n) => {
+      const hit = shownDoc(s).nodes.filter((n) => {
         if (isUnderlay(n)) return false;
         const r = nodeRect(n);
         // Frames need to be fully enclosed, otherwise every marquee inside one would grab it.
         return n.type === 'frame' ? contains(rect, r) && contains(rect, { x: r.x + r.w, y: r.y + r.h }) : intersects(rect, r);
       });
       // Lines the frame passes over are taken too (to delete them, say); a line drawn as tags by its tags.
-      const routes = routeEdges(s.doc);
-      const lines = s.doc.edges.filter((x) =>
-        isTagged(s.doc, x) ? edgeTags(s.doc, x, SCREEN).some((t) => intersects(rect, t)) : (routes.get(x.id) ?? []).some((q, i, pts) => i > 0 && segmentHits(pts[i - 1], q, rect)),
+      const routes = routeEdges(shownDoc(s));
+      const lines = shownDoc(s).edges.filter((x) =>
+        isTagged(shownDoc(s), x) ? edgeTags(shownDoc(s), x, SCREEN).some((t) => intersects(rect, t)) : (routes.get(x.id) ?? []).some((q, i, pts) => i > 0 && segmentHits(pts[i - 1], q, rect)),
       );
       s.select([...new Set([...d.base, ...hit.map((n) => n.id), ...lines.map((x) => x.id)])]);
       return;
@@ -709,11 +709,11 @@ export function Canvas() {
       const last = d.trail[d.trail.length - 1];
       if (Math.hypot(p.x - last.x, p.y - last.y) * s.view.k >= 3) d.trail.push(p);
       // Nothing to land on: a box of the same kind will be made there (from a shape).
-      setGhost({ kind: 'connect', a: d.at, b: p, plan: keepPlan(planConnect(s.doc, d, p, s.view.k) ?? planSpawn(s.doc, d, p)) });
+      setGhost({ kind: 'connect', a: d.at, b: p, plan: keepPlan(planConnect(shownDoc(s), d, p, s.view.k) ?? planSpawn(shownDoc(s), d, p)) });
       return;
     }
     if (d.kind === 'reconnect') {
-      setGhost({ kind: 'connect', a: d.other, b: p, plan: keepPlan(planReconnect(s.doc, d, p, s.view.k)) });
+      setGhost({ kind: 'connect', a: d.other, b: p, plan: keepPlan(planReconnect(shownDoc(s), d, p, s.view.k)) });
       return;
     }
     if (d.kind === 'label') {
@@ -722,7 +722,7 @@ export function Canvas() {
         d.moved = true;
         s.checkpoint();
       }
-      const pts = routeEdges(s.doc).get(d.id);
+      const pts = routeEdges(shownDoc(s)).get(d.id);
       if (!pts) return;
       // The label slides along its line; near the middle it settles back on the default spot.
       const t = Math.min(0.96, Math.max(0.04, nearestT(pts, p)));
@@ -762,7 +762,7 @@ export function Canvas() {
       s.checkpoint();
       if (d.kind === 'move' && d.dup) {
         // The copies take the originals' places in the drag (in the same undo step).
-        const map = duplicateInPlace(s.selection.filter((id) => s.doc.nodes.some((n) => n.id === id)));
+        const map = duplicateInPlace(s.selection.filter((id) => shownDoc(s).nodes.some((n) => n.id === id)));
         // No copies made (a board that takes none): moving the originals instead is not what was asked.
         if (!map.size) return onCancel();
         d.orig = new Map([...d.orig].map(([id, q]) => [map.get(id) ?? id, q]));
@@ -796,13 +796,13 @@ export function Canvas() {
     let { x, y, w, h } = o;
     // A sequence diagram stops at the smallest size it stays readable at; anything smaller would
     // move its corner without making it any smaller, so the diagram would slide away.
-    const resized = s.doc.nodes.find((n) => n.id === d.id);
+    const resized = shownDoc(s).nodes.find((n) => n.id === d.id);
     const min = resized?.type === 'sequence' ? seqLayout(resized.text, 1, 1, seqScale(resized.fontSize)) : MIN;
     // The edge being dragged snaps like a moved node does: to the edges and centres of the other
     // nodes, and to the position that gives this node the same width or height as one of them.
     const tol = 6 / s.view.k;
     const free = e.metaKey || e.ctrlKey;
-    const rects = free ? [] : s.doc.nodes.filter((n) => n.id !== d.id).map(nodeRect);
+    const rects = free ? [] : shownDoc(s).nodes.filter((n) => n.id !== d.id).map(nodeRect);
     const guide: { x?: number; y?: number } = {};
     const snapEdge = (raw: number, horizontal: boolean, anchor: number): number => {
       let best: number | null = null;
@@ -881,9 +881,9 @@ export function Canvas() {
   const onUp = (e: RPointerEvent) => {
     const d = drag.current;
     release();
-    if (d?.kind === 'connect' || d?.kind === 'reconnect') setHush(nodeAt(st().doc, world(e))?.id ?? null);
+    if (d?.kind === 'connect' || d?.kind === 'reconnect') setHush(nodeAt(shownDoc(st()), world(e))?.id ?? null);
     // Checked here too, not only as the pointer moves: let go without moving after the take-off, it would make a line to what is gone.
-    if (d && lostTarget(st().doc, d)) return endDrag(d);
+    if (d && lostTarget(shownDoc(st()), d)) return endDrag(d);
     if (d?.kind !== 'segment') endDrag(d);
     if (d?.kind === 'place') {
       // Worked out from the pointer itself: a quick drag may end before its outline was ever drawn.
@@ -901,7 +901,7 @@ export function Canvas() {
     if (d?.kind === 'segment') {
       // Bends that ended up on a straight run are dropped; a route with none left is automatic again.
       const s = st();
-      const pts = d.moved ? routeEdges(s.doc).get(d.id) : undefined;
+      const pts = d.moved ? routeEdges(shownDoc(s)).get(d.id) : undefined;
       if (pts) {
         const route = simplify(pts).slice(1, -1);
         s.updateEdge(d.id, { route: route.length >= 2 ? route : undefined, tidied: undefined }, false);
@@ -910,7 +910,7 @@ export function Canvas() {
     }
     if (d?.kind === 'reconnect') {
       const s = st();
-      const plan = planReconnect(s.doc, d, world(e), s.view.k);
+      const plan = planReconnect(shownDoc(s), d, world(e), s.view.k);
       if (plan) s.setDoc(plan.doc);
       return;
     }
@@ -922,8 +922,8 @@ export function Canvas() {
       return;
     }
     const p = world(e);
-    const plan = planConnect(s.doc, d, p, s.view.k);
-    const made = plan ? null : planSpawn(s.doc, d, p);
+    const plan = planConnect(shownDoc(s), d, p, s.view.k);
+    const made = plan ? null : planSpawn(shownDoc(s), d, p);
     if (plan) {
       s.setDoc(plan.doc);
       s.select([plan.edge]);
@@ -1190,7 +1190,7 @@ function ImeCatcher({ onSpace }: { onSpace: () => void }) {
   // Shift+1 just pressed: its "！" is not the shape's.
   const bang = useRef(false);
   const only = useStore((s) => (s.selection.length === 1 && !s.editing && !lookingOnly(s) ? s.selection[0] : ''));
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const view = useStore((s) => s.view);
   const panel = useStore((s) => s.panel);
   const node = doc.nodes.find((n) => n.id === only);
@@ -1324,7 +1324,7 @@ function ImeCatcher({ onSpace }: { onSpace: () => void }) {
 
 function TextEditor({ id }: { id: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const view = useStore((s) => s.view);
   const node = doc.nodes.find((n) => n.id === id);
   const edge = doc.edges.find((e) => e.id === id);
@@ -1403,7 +1403,7 @@ function TextEditor({ id }: { id: string }) {
   /** Grow for the whole text. A resize for received text stays outside the editor's undo step. */
   const grow = (received = false) => {
     const s = st();
-    const current = s.doc.nodes.find((n) => n.id === id);
+    const current = shownDoc(s).nodes.find((n) => n.id === id);
     if (!current) return;
     const h = neededHeight(current, read());
     if (h == null) return;

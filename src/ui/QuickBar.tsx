@@ -5,7 +5,7 @@ import { docBounds, isTagged, labelPoint, routeEdges } from '../model/geometry';
 import { LABEL_SIZE, LABEL_SIZES } from '../model/labels';
 import { LINE_COLORS, lineColor, lineDashed, paintLine } from '../model/lineColor';
 import { COLOR_KEYS, PALETTE, STICKY, STRONG, signalOf } from '../model/signals';
-import { duplicateSelection, useStore, useTakes } from '../model/store';
+import { duplicateSelection, shownDoc, useStore, useTakes } from '../model/store';
 import { type ColorKey, type Edge, type Node, hasText } from '../model/types';
 import { safeUrl } from '../model/url';
 import { COLOR_NAME, FILLS, FillPreview, ICON, SHAPES, shapeIcon, sizesFor } from './icons';
@@ -37,7 +37,7 @@ function Btn({ tip, on, onClick, children, className = '' }: { tip: string; on?:
 
 /** Floating toolbar above the selection: the edits you reach for right after placing something. */
 export function QuickBar() {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const selection = useStore((s) => s.selection);
   const view = useStore((s) => s.view);
   const takes = useTakes();

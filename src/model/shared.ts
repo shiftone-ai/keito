@@ -102,6 +102,26 @@ export function pull(doc: Doc, entries: Entry[]): Doc {
   return changed ? { ...doc, nodes } : doc;
 }
 
+/**
+ * `old`, an earlier state of the board `now`, with the particulars its shared devices have now (and
+ * the host its software runs on): going back to a drawing takes no shared device back. A device no
+ * longer on the board takes the newest of the project's `others`.
+ */
+export function withSharedNow(old: Doc, now: Doc, others: Doc[]): Doc {
+  const here = catalog([now]);
+  const elsewhere = catalog(others);
+  let changed = false;
+  const nodes = old.nodes.map((n) => {
+    if (!canShare(n) || !n.shared) return n;
+    const source = newest(here, n.shared) ?? newest(elsewhere, n.shared);
+    if (!source || (signature(source.node) === signature(n) && source.node.sharedAt === n.sharedAt)) return n;
+    changed = true;
+    return takeFrom(n, source.node);
+  });
+  const next = changed ? { ...old, nodes } : old;
+  return pull(next, catalog([next, ...others]));
+}
+
 /** A new shared key. */
 export const newKey = (): string => `sh_${Math.random().toString(36).slice(2, 10)}`;
 

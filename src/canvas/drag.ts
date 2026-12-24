@@ -1,7 +1,7 @@
 // What the canvas is in the middle of (a drag, its ghost, a planned connection) and the small helpers its parts share.
 import { type Dir } from '../model/geometry';
 import { stillIn } from '../model/history';
-import { useStore } from '../model/store';
+import { shownDoc, useStore } from '../model/store';
 import { type Doc, type EdgeEnd, type Node, type Pt, type Rect } from '../model/types';
 
 export type Corner = 'nw' | 'ne' | 'sw' | 'se' | 'e';
@@ -74,7 +74,7 @@ export function callOff(d: Drag, selected: string[]): void {
   if (d.kind === 'marquee') return st().select(d.base);
   if (!('moved' in d) || !d.moved) return;
   st().dropStep();
-  st().select(stillIn(st().doc, selected));
+  st().select(stillIn(shownDoc(st()), selected));
 }
 
 /**

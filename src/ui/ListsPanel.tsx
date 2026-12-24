@@ -4,7 +4,7 @@ import { type CellEdit, TABLES, type Table, bands, clearOrder, dragIn, editCell,
 import { lookingOnly } from '../collab/role';
 import { kindOf } from '../model/kinds';
 import { allSignals, groupSignals } from '../model/signals';
-import { reveal, useStore, useTakes } from '../model/store';
+import { reveal, shownDoc, useStore, useTakes } from '../model/store';
 import { openExport } from './ExportPanel';
 import { ICON } from './icons';
 import { composing } from './keys';
@@ -14,7 +14,7 @@ import { copyText, linkClick } from '../platform/io';
 const TYPED = new Set(['text', 'note', 'label']);
 
 export function ListsPanel() {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const selection = useStore((s) => s.selection);
   const takes = useTakes();
   const looking = useStore(lookingOnly);
@@ -145,7 +145,7 @@ export function ListsPanel() {
       setTimeout(() => window.removeEventListener('click', swallow, { capture: true }));
       if (!keep || to === from) return;
       // Not by `t`: on a shared board, another person may have moved rows while this one was dragged.
-      const doc = useStore.getState().doc;
+      const doc = shownDoc(useStore.getState());
       const now = TABLES[keys[at]].make(doc);
       const moved = dragIn(t, now, from, to);
       if (moved) useStore.getState().setDoc(moveRow(doc, now, moved.from, moved.to));
@@ -313,7 +313,7 @@ export function ListsPanel() {
  * Enter that confirms a Japanese conversion belongs to the IME, not to the cell.
  */
 function CellEditor({ t, row, edit, shown, done }: { t: Table; row: number; edit: CellEdit; shown: string; done: (value: string | null, step?: 1 | -1) => void }) {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   // Enter ends the edit and takes the input away, which blurs it: the value is kept only once.
   const left = useRef(false);
   if (edit.kind === 'signal') {

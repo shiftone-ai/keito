@@ -8,7 +8,7 @@ import { ScreenPictures } from './canvas/ScreenPictures';
 import { isCatcher, isField, onControl, overBoard } from './ui/keys';
 import { hasText } from './model/types';
 import { copyText, getSetting, setSetting } from './platform/io';
-import { copySelection, duplicateSelection, pasteClipboard, saveNow, useStore } from './model/store';
+import { copySelection, duplicateSelection, pasteClipboard, saveNow, shownDoc, useStore } from './model/store';
 import { ExportPanel } from './ui/ExportPanel';
 import { BoardsPanel } from './ui/Boards';
 import { BoardTabs } from './ui/BoardTabs';
@@ -93,10 +93,10 @@ function useHotkeys() {
       // recover the physical key so shortcuts keep working.
       const ime = e.keyCode === 229;
       const key = ime && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
-      const nodeIds = s.selection.filter((id) => s.doc.nodes.some((n) => n.id === id));
+      const nodeIds = s.selection.filter((id) => shownDoc(s).nodes.some((n) => n.id === id));
       // A single selected shape or connector takes text directly.
       const only = s.selection.length === 1 ? s.selection[0] : '';
-      const onlyNode = s.doc.nodes.find((n) => n.id === only);
+      const onlyNode = shownDoc(s).nodes.find((n) => n.id === only);
       // An old state from the history on screen is only looked at.
       const editable = !!only && (!onlyNode || hasText(onlyNode)) && !s.viewing;
       // Typing on a selected shape starts editing: mount and focus the editor synchronously and
@@ -106,7 +106,7 @@ function useHotkeys() {
       const typeToEdit = () => flushSync(() => s.setEditing(only));
       const typing = editable && !mod && !e.altKey && (ime ? e.code !== 'Space' : e.key.length === 1 && e.key !== ' ');
       // Not `docks.library` alone: left open, the library is out of sight on a board that offers none (its kind has none, or the board is only looked at), where Escape would seem to do nothing and L to open nothing.
-      const libraryOffered = !!kindOf(s.doc).library && !lookingOnly(s);
+      const libraryOffered = !!kindOf(shownDoc(s)).library && !lookingOnly(s);
       let handled = true;
       if (mod && key === 'z') e.shiftKey ? s.redo() : s.undo();
       else if (mod && key === 'y') s.redo();
@@ -117,7 +117,7 @@ function useHotkeys() {
         s.removeIds(s.selection);
       } else if (mod && key === 'v') return; // handled by the paste event, which can see images
       else if (mod && key === 'd') duplicateSelection();
-      else if (mod && key === 'a') s.select([...s.doc.nodes.filter((n) => !isUnderlay(n)).map((n) => n.id), ...s.doc.edges.map((ed) => ed.id)]);
+      else if (mod && key === 'a') s.select([...shownDoc(s).nodes.filter((n) => !isUnderlay(n)).map((n) => n.id), ...shownDoc(s).edges.map((ed) => ed.id)]);
       // Boards save by themselves: ⌘S writes what is pending now and says so (a file of the board is an export).
       else if (mod && key === 's') void saveNow();
       else if (mod && key === 'k') toggleProjectMenu();
@@ -153,7 +153,7 @@ function useHotkeys() {
       else if (typing) return typeToEdit();
       // The library and the tools a board's kind offers; keys for others do nothing on it.
       else if (key === 'l' && libraryOffered) s.setDock('library');
-      else if (TOOL_KEYS[key] && !e.shiftKey && !e.altKey && kindOf(s.doc).tools.includes(TOOL_KEYS[key])) s.setTool(TOOL_KEYS[key]);
+      else if (TOOL_KEYS[key] && !e.shiftKey && !e.altKey && kindOf(shownDoc(s)).tools.includes(TOOL_KEYS[key])) s.setTool(TOOL_KEYS[key]);
       else handled = false;
       if (handled) e.preventDefault();
     };
@@ -243,7 +243,7 @@ export function App() {
   const panel = useStore((s) => s.panel);
   const docks = useStore((s) => s.docks);
   // A board with no lists (a sequence or free board) keeps no lists panel, even if it was left open.
-  const hasLists = useStore((s) => kindOf(s.doc).lists.length > 0);
+  const hasLists = useStore((s) => kindOf(shownDoc(s)).lists.length > 0);
   const ready = useStore((s) => s.ready);
   const [side, growSide] = usePaneSize('inspectorWidth', 270, 220, () => Math.max(220, window.innerWidth - 420));
   const [lists, growLists] = usePaneSize('listsHeight', 260, 110, () => Math.max(110, window.innerHeight - 220));

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { copySelection, duplicateSelection, pasteClipboard, restack, useStore, useTakes } from '../model/store';
+import { copySelection, duplicateSelection, pasteClipboard, restack, shownDoc, useStore, useTakes } from '../model/store';
 import { isUnderlay } from '../model/geometry';
 import { copyText, shortcuts } from '../platform/io';
 import { lookingOnly } from '../collab/role';
@@ -21,7 +21,7 @@ export function ContextMenu({ at, close }: { at: { x: number; y: number }; close
     if (at.y + el.offsetHeight > host.clientHeight - 4) el.style.top = `${Math.max(4, at.y - el.offsetHeight)}px`;
   });
   const selection = useStore((s) => s.selection);
-  const nodes = useStore((s) => s.doc.nodes.filter((n) => s.selection.includes(n.id)).length);
+  const nodes = useStore((s) => shownDoc(s).nodes.filter((n) => s.selection.includes(n.id)).length);
   const takes = useTakes();
   const looking = useStore(lookingOnly);
   useEffect(() => {
@@ -83,7 +83,7 @@ export function ContextMenu({ at, close }: { at: { x: number; y: number }; close
           {item('削除', 'Delete', () => st().removeIds(st().selection), looking)}
         </>
       )}
-      {selection.length === 0 && item('すべて選択', '⌘A', () => st().select([...st().doc.nodes.filter((n) => !isUnderlay(n)).map((n) => n.id), ...st().doc.edges.map((e) => e.id)]))}
+      {selection.length === 0 && item('すべて選択', '⌘A', () => st().select([...shownDoc(st()).nodes.filter((n) => !isUnderlay(n)).map((n) => n.id), ...shownDoc(st()).edges.map((e) => e.id)]))}
     </div>
   );
 }
