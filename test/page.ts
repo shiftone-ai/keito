@@ -70,7 +70,7 @@ export function versionedDisk(boards: Doc[]) {
     trash: async () => [],
     restore: async () => '',
     putAsset: async (_, d) => d,
-    saveRevision: async () => {},
+    saveRevision: async () => { if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay)); },
     loadRevision: async () => null,
     removeRevision: async () => {},
     loadPresets: async () => [],

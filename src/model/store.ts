@@ -16,7 +16,7 @@ import { localSaving } from './saving';
 import type { StoreAction, Target } from './target';
 import type { TextAt, TextSession } from './target';
 import { create } from 'zustand';
-import { type Backend, type BoardInfo, Conflict, type TrashedBoard, connect, externalize, localBoards } from '../platform/storage';
+import { type Backend, type BoardInfo, Conflict, Gone, type TrashedBoard, connect, externalize, localBoards } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
 import { browserDevice } from '../platform/indexeddb';
 import { browserPictures } from '../platform/pictureDevice';
@@ -58,6 +58,8 @@ export interface View {
 
 /** A board's state goes into its history once editing has paused this long. */
 const SETTLE_MS = 2 * 60 * 1000;
+/** How often a history list is written to a board not on screen that keeps being written elsewhere meanwhile. */
+const REVISION_TRIES = 5;
 const CURRENT = 'keito:current';
 
 export const emptyDoc = (title?: string): Doc => ({ version: 1, id: randomId(), meta: emptyMeta(title), nodes: [], edges: [] });
@@ -410,18 +412,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           if (loading === request) loading = undefined;
         }
       }),
-      nameState: (name) => void inStore(async (b) => {
+      nameState: (name) => void inStore((b, current) => naming(current, async () => {
         if (get().viewing || !name.trim()) return;
         const doc = get().doc;
         const last = doc.revisions?.at(-1);
         // The state already in the history (nothing changed since): it just takes the name.
         if (last && last.hash === fingerprint(doc)) return setRevisions(b, doc.id, (list) => list.map((r) => (r.id === last.id ? { ...r, name: name.trim() } : r)));
         await snapshot(b, doc, { name: name.trim() });
-      }),
-      renameRevision: (id, name) => void inStore(async (b) => {
+      })),
+      renameRevision: (id, name) => void inStore((b, current) => naming(current, async () => {
         const board = (live ?? get().doc).id;
         await setRevisions(b, board, (list) => list.map((r) => (r.id === id ? { ...r, name: name.trim() || undefined } : r)));
-      }),
+      })),
       viewRevision: (id) => void inStore(async (b, current) => {
         // The board as it is goes into the history before an older state takes its place on screen.
         if (!get().viewing && !(await leave())) return;
@@ -656,12 +658,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const request = { id };
       loading = request;
       try {
-        while (othersInFlight) await othersWritten;
-        if (!current() || loading !== request) return;
         let next: Doc | null = null;
         for (const info of boards) {
           request.id = info.id;
-          next = await tryLoad(b, info.id);
+          next = await loadWritten(b, info.id);
           if (!current() || loading !== request) return;
           if (next) break;
         }
@@ -707,6 +707,21 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       // failed: said so, without calling a board that is saved unsaved.
       target.saving.failed();
       void tell(`うまくいきませんでした: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /**
+   * Give a state in the history of the board on screen a name. Its failure is said even once another
+   * board is open, where `run` says nothing: a name given by hand is never lost unsaid.
+   */
+  async function naming(current: () => boolean, write: () => Promise<void>): Promise<void> {
+    const title = currentBoard().meta.title || '無題のボード';
+    try {
+      await write();
+    } catch (e) {
+      if (current() || !active()) throw e;
+      console.error(e);
+      void tell(`「${title}」の履歴の名前を保存できませんでした: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -828,17 +843,32 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /**
    * Update a board's list of revisions once the files are written. The writes take a moment, and
-   * by then another board may be open: the list then goes to the board it belongs to, on disk.
+   * by then another board may be open: the list then goes to the board it belongs to, on disk. One
+   * written elsewhere between being read and written there is read again, `change` made to it anew.
    */
   async function setRevisions(b: Backend, board: string, change: (list: Revision[]) => Revision[]): Promise<void> {
-    const s = useStore.getState();
-    if (s.doc.id === board && !s.viewing) return s.setDoc({ ...s.doc, revisions: change(s.doc.revisions ?? []) }, false);
-    if (live?.id === board) {
-      live = { ...live, revisions: change(live.revisions ?? []) };
-      return;
-    }
-    const saved = await b.load(board);
-    if (active() && saved) await b.save({ ...saved, revisions: change(saved.revisions ?? []) });
+    const onScreen = (): boolean => {
+      const s = useStore.getState();
+      if (s.doc.id === board && !s.viewing) s.setDoc({ ...s.doc, revisions: change(s.doc.revisions ?? []) }, false);
+      else if (live?.id === board) live = { ...live, revisions: change(live.revisions ?? []) };
+      else return false;
+      return true;
+    };
+    if (onScreen()) return;
+    await inTurn(async () => {
+      for (let tries = 1; ; tries++) {
+        // It may have been opened again while this waited its turn.
+        if (!active() || onScreen()) return;
+        const saved = await b.load(board);
+        if (!active()) return;
+        if (!saved) throw new Gone();
+        try {
+          return await b.save({ ...saved, revisions: change(saved.revisions ?? []) });
+        } catch (e) {
+          if (!(e instanceof Conflict) || tries === REVISION_TRIES) throw e;
+        }
+      }
+    });
   }
 
   /**
@@ -1094,7 +1124,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (superseded()) return 'superseded';
         if (!left) return 'stayed';
         const beforeLoad = currentBoard();
-        const doc = await tryLoad(b, id);
+        const doc = await loadWritten(b, id);
         if (superseded()) return 'superseded';
         if (!doc) return 'unreadable';
         // Not for a board of a shared project: it changes as others edit it, which would start the load over and over.
@@ -1258,6 +1288,16 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const done = othersWritten.then(write).finally(() => othersInFlight--);
     othersWritten = done.then(() => {}, () => {});
     return done;
+  }
+
+  /** Read a board to put on screen (see tryLoad) as the writes sent to boards not on screen leave it, those sent during the read too. */
+  async function loadWritten(b: Backend, id: string): Promise<Doc | null> {
+    for (;;) {
+      const written = othersWritten;
+      await written;
+      const doc = await tryLoad(b, id);
+      if (written === othersWritten) return doc;
+    }
   }
 
   function schedulePush(): void {
