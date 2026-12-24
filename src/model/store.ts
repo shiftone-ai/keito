@@ -6,6 +6,7 @@ import type { EditKind } from '../collab/scope';
 import type { Me } from '../collab/me';
 import type { Peer } from '../collab/presence';
 import type { BoardManagement } from '../collab/tabs';
+import { type Carried, carryPictures, lostWhy, pictureOf, withCarried } from '../collab/carry';
 import { storedJoin } from '../collab/join';
 import { refusalText } from '../collab/refusals';
 import { type Recovery, sharedTarget } from '../collab/target';
@@ -16,7 +17,7 @@ import { localSaving } from './saving';
 import type { StoreAction, Target } from './target';
 import type { TextAt, TextSession } from './target';
 import { create } from 'zustand';
-import { type Backend, type BoardInfo, Conflict, type TrashedBoard, connect, externalize, localBoards } from '../platform/storage';
+import { type Backend, type BoardInfo, Conflict, type TrashedBoard, connect, externalize, inlineImages, localBoards } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
 import { browserDevice } from '../platform/indexeddb';
 import { browserPictures } from '../platform/pictureDevice';
@@ -1500,16 +1501,22 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   });
   onWindow('pagehide', () => target.saving.exit());
 
-  /** What was copied, and from which board (and project). */
-  let clipboard: { nodes: Node[]; edges: Edge[]; board: string; project: string } | null = null;
+  /** What was copied, and from which board (and project); `pictures`: those of the shared project it was copied from. */
+  let clipboard: { nodes: Node[]; edges: Edge[]; board: string; project: string; pictures: SharedPictures | null } | null = null;
 
   /** Copy the selected nodes (and the lines between them); false when no node is selected. */
   function copySelection(): boolean {
-    const { doc, selection } = useStore.getState();
+    const { doc, selection, collab } = useStore.getState();
     const ids = new Set(selection);
     const nodes = doc.nodes.filter((n) => ids.has(n.id));
     if (!nodes.length) return false;
-    clipboard = { nodes, edges: doc.edges.filter((e) => ids.has(e.from.node) && ids.has(e.to.node)), board: doc.id, project: doc.meta.project?.trim() ?? '' };
+    const pictures = collab?.pictures ?? null;
+    // Asked for now: once the project is left for the board they are pasted on, they no longer can be.
+    for (const n of nodes) {
+      const name = pictureOf(n);
+      if (name) void pictures?.read(name).catch(() => {});
+    }
+    clipboard = { nodes, edges: doc.edges.filter((e) => ids.has(e.from.node) && ids.has(e.to.node)), board: doc.id, project: doc.meta.project?.trim() ?? '', pictures };
     return true;
   }
 
@@ -1561,12 +1568,23 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   /**
    * Paste (or duplicate) with fresh ids, keeping the cables between the copied nodes. The copies go a
    * little down and right of the originals; where that is out of view (another board, a part scrolled
-   * away), they go to the middle of the view instead.
+   * away), they go to the middle of the view instead. Pictures of a shared project pasted outside it
+   * are kept for the board first (see carry.ts), those that cannot be left out, the user told why.
    */
-  function pasteClipboard(): void {
-    if (!clipboard || !takes('copying')) return;
+  async function pasteClipboard(): Promise<void> {
+    const copied = clipboard;
+    if (!copied || !takes('copying')) return;
+    let carried: Carried | null = null;
+    const { pictures } = copied;
+    if (pictures && pictures.home !== useStore.getState().collab?.pictures.home && copied.nodes.some(pictureOf)) {
+      const current = scope();
+      const board = useStore.getState().doc.id;
+      carried = await carryPictures(copied.nodes, pictures, storeImage);
+      if (!active()) return;
+      if (!current() || useStore.getState().doc.id !== board || useStore.getState().viewing) return say('ボードを切り替えたため、貼り付けを取りやめました');
+    }
     const s = useStore.getState();
-    const offset = pasteShift(clipboard.nodes, s.view);
+    const offset = pasteShift(copied.nodes, s.view);
     const taken = allIds(s.doc);
     const map = new Map<string, string>();
     // Pasted onto another board of the project, a shared thing stays the same thing; a copy on its
@@ -1574,9 +1592,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // links to other boards (a shared project's, so far) would turn the whole paste away for one.
     const links = target.edits.takes('links');
     const project = s.doc.meta.project?.trim() ?? '';
-    const same = links && clipboard.board !== s.doc.id && !!project && clipboard.project === project;
+    const same = links && copied.board !== s.doc.id && !!project && copied.project === project;
     const here = new Set(s.doc.nodes.map((n) => ('shared' in n ? n.shared : undefined)).filter(Boolean));
-    const nodes = clipboard.nodes.map((n) => {
+    const nodes = copied.nodes.map((n) => {
       const id = freshId(taken, prefixOf(n.id));
       map.set(n.id, id);
       const keep = same && 'shared' in n && !!n.shared && !here.has(n.shared);
@@ -1586,18 +1604,33 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       };
       return { ...n, id, x: n.x + offset.x, y: n.y + offset.y, ...unlinked } as Node;
     });
-    const edges = clipboard.edges.map((e) => ({
+    const edges = copied.edges.map((e) => ({
       ...e,
       id: freshId(taken, 'e'),
       from: { ...e.from, node: map.get(e.from.node)! },
       to: { ...e.to, node: map.get(e.to.node)! },
       route: e.route?.map((p) => ({ x: p.x + offset.x, y: p.y + offset.y })),
     }));
-    s.mutate((d) => ({ ...d, nodes: [...d.nodes, ...nodes], edges: [...d.edges, ...edges] }));
+    const put = carried ? withCarried({ nodes, edges }, carried) : { nodes, edges };
+    if (carried?.lost.size) void tell(`画像 ${carried.lost.size} 枚を貼り付けられませんでした。\n${lostWhy(carried)}`);
+    if (!put.nodes.length) return;
+    s.mutate((d) => ({ ...d, nodes: [...d.nodes, ...put.nodes], edges: [...d.edges, ...put.edges] }));
     // Checked after, not before: only the board knows what it turns away (a picture onto a shared board …).
-    if (!useStore.getState().doc.nodes.some((n) => n.id === nodes[0].id)) return;
-    s.select(nodes.map((n) => n.id));
-    clipboard = { ...clipboard, nodes, edges };
+    if (!useStore.getState().doc.nodes.some((n) => n.id === put.nodes[0].id)) return;
+    s.select(put.nodes.map((n) => n.id));
+    // With the pictures as they were copied, for the next board pasted on; what is copied is changed
+    // in place, so that a paste waiting for its pictures goes on from this one.
+    [copied.nodes, copied.edges] = [nodes, edges];
+  }
+
+  /** Copy the whole board on screen into a new one of this machine, and open that. */
+  async function duplicateBoard(): Promise<void> {
+    const { doc, collab, newBoard } = useStore.getState();
+    const whole = await inlineImages(doc);
+    const carried = collab && (await carryPictures(whole.nodes, collab.pictures));
+    if (!active()) return;
+    newBoard({ ...(carried ? withCarried(whole, carried) : whole), id: randomId(), meta: { ...doc.meta, title: `${doc.meta.title} のコピー` } });
+    if (carried?.lost.size) void tell(`画像 ${carried.lost.size} 枚を、複製したボードに入れられませんでした。\n${lostWhy(carried)}`);
   }
 
   /** How far pasted copies move from what was copied: 30 down and right, or into the middle of the view. */
@@ -1687,12 +1720,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, storeImage, copySelection, duplicateInPlace, duplicateSelection, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, storeImage, copySelection, duplicateInPlace, duplicateSelection, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** What the board of a state takes (see Target.takes), without telling the user anything. */
 export const takesIn = (s: Pick<State, 'collab'>): ((what: EditKind) => boolean) => s.collab?.takes ?? takesAll;

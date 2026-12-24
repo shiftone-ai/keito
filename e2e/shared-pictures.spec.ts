@@ -205,3 +205,50 @@ test('a picture the server has no room for says so on the board that sent it, an
   await expect(shown(b)).toHaveCount(1);
   await expect(a.locator('.save-state')).toHaveText('共同編集先に保存済み');
 });
+
+/** The pictures shown from the folder of a board of this machine, as wide as the browser finds them (0: not shown). */
+const widthsFromFolder = (page: Page) =>
+  page.locator('#canvas image[href*="/assets/"]').evaluateAll((images) =>
+    Promise.all(images.map(async (image) => {
+      const img = new Image();
+      img.src = image.getAttribute('href')!;
+      await img.decode().catch(() => {});
+      return img.naturalWidth;
+    })),
+  );
+
+test('a picture of a shared board is shown on the board duplicated from it, and on a board of this machine it is pasted on', async ({ browser }) => {
+  const a = await newBrowser(browser);
+  await insert(a, svgFile('持ち出し'));
+  await expect(shown(a)).toHaveCount(1);
+  await expect(a.locator('.save-state')).toHaveText('共同編集先に保存済み');
+  await a.keyboard.press('ControlOrMeta+c');
+  await a.getByRole('button', { name: 'ボードを複製' }).click();
+  await expect(a.locator('.board-switch')).not.toHaveText(/（共有中）/);
+  await expect.poll(() => widthsFromFolder(a)).toEqual([240]);
+
+  await a.keyboard.press('ControlOrMeta+v');
+  await expect.poll(() => widthsFromFolder(a)).toEqual([240, 240]);
+  await expect(placeholder(a)).toHaveCount(0);
+  await a.reload();
+  await expect.poll(() => widthsFromFolder(a)).toEqual([240, 240]);
+});
+
+test('pictures of a project this browser is no longer let into, one never sent too, are shown on the boards copied out of it', async ({ browser }) => {
+  const a = await newBrowser(browser);
+  await insert(a, svgFile('送信済み'));
+  await expect(shown(a)).toHaveCount(1);
+  await expect(a.locator('.save-state')).toHaveText('共同編集先に保存済み');
+  await server.kill();
+  await expect(a.locator('.save-state')).toHaveText('オフライン');
+  await insert(a, svgFile('未送信'));
+  await expect(shown(a)).toHaveCount(2);
+  await expect(a.locator('.save-state small')).toHaveText('本端末に保存済み');
+  administer(data, (store) => store.revokeGrant(store.grantOf(token)!));
+  server = await startServer(data, server.port);
+  await a.reload();
+  await a.getByRole('button', { name: '手元のボードにコピー' }).click({ timeout: 30_000 });
+  await expect(a.locator('.board-switch')).not.toHaveText(/（共有中）/);
+  await expect.poll(() => widthsFromFolder(a)).toEqual([240, 240]);
+  await expect(placeholder(a)).toHaveCount(0);
+});

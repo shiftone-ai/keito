@@ -6,6 +6,7 @@ import type { State, View } from '../model/store';
 import type { DeviceLinks, Target } from '../model/target';
 import type { Doc } from '../model/types';
 import { ask, shortcuts } from '../platform/io';
+import { carryPictures, lostWhy, withCarried } from './carry';
 import type { SharedProject } from './client';
 import type { DeviceLink } from './devices';
 import { type BoardEdit, editBetween, isNoEdit, mergeEdits, noEdit, withEdit } from './edits';
@@ -117,7 +118,13 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
       const boards = tabOrder(project.boards()).flatMap((b) => project.board(b.id) ?? []);
       if (!boards.length) return host.say('この共有案件には、手元にコピーするボードがありません');
       const title = project.title();
-      const ids = await host.keepLocally(boards, `${title} のコピー`);
+      const carried = await carryPictures(boards.flatMap((b) => b.nodes), project.pictures);
+      // Asked, not only told: the copy kept on this device, which still refers to them, goes with this.
+      if (carried.lost.size) {
+        if (closed) return host.say('ボードを切り替えたため、手元のボードへのコピーを取りやめました');
+        if (!(await ask(`画像 ${carried.lost.size} 枚を読めません。\n${lostWhy(carried)}\n\nこの画像を除いて、手元のボードにコピーしますか？\nコピーすると、この端末に残っている共有案件の写しは消えます。`))) return;
+      }
+      const ids = await host.keepLocally(boards.map((b) => withCarried(b, carried)), `${title} のコピー`);
       if (!ids) return;
       leaving = true;
       await project.discard();

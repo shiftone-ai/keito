@@ -178,7 +178,8 @@ export function projectPictures(join: SharedJoin, device: PictureDevice | null, 
   function setBody(p: Picture, body: Blob): void {
     clearTimeout(p.timer);
     p.body = body;
-    p.url = URL.createObjectURL(body);
+    // Fetched for `read` alone once closed: shown nowhere.
+    if (!closed) p.url = URL.createObjectURL(body);
     [p.fetch, p.reason, p.retries] = ['idle', null, 0];
     update(p);
   }
@@ -246,19 +247,22 @@ export function projectPictures(join: SharedJoin, device: PictureDevice | null, 
     notify();
   }
 
-  /** Bring a picture that is not on this page here: from this device, else from the server; fetched again later when it cannot be. */
+  /**
+   * Bring a picture that is not on this page here: from this device, else from the server; fetched
+   * again later when it cannot be. One waited for as the project is closed (see read) still comes, or fails.
+   */
   async function load(p: Picture): Promise<void> {
     clearTimeout(p.timer);
     p.fetch = 'loading';
     update(p);
     const kept = device && (await device.load(keyOf(p.name)).catch(() => null));
-    if (closed || p.body) return;
+    if (p.body || (closed && !p.hearers.size)) return;
     if (kept) return setBody(p, blobOf(kept));
     try {
       const res = await fetch(address(p.name), { headers: authorization });
       if (res.ok) {
         const body = await res.blob();
-        if (closed || p.body) return;
+        if (p.body) return;
         setBody(p, body);
         // Not kept, it is fetched again the next time it is shown offline.
         void bodyOf(body).then((b) => device?.keep(keyOf(p.name), b, false)).catch(() => {});
@@ -269,9 +273,9 @@ export function projectPictures(join: SharedJoin, device: PictureDevice | null, 
     } catch {
       [p.fetch, p.reason] = ['unreachable', 'サーバーにつながりません'];
     }
-    if (closed || p.body) return;
+    if (p.body) return;
     update(p);
-    if (p.fetch !== 'denied') p.timer = setTimeout(() => p.hearers.size && want(p), waitAfter(p.retries++));
+    if (!closed && p.fetch !== 'denied') p.timer = setTimeout(() => p.hearers.size && want(p), waitAfter(p.retries++));
   }
 
   function want(p: Picture): void {
@@ -310,6 +314,8 @@ export function projectPictures(join: SharedJoin, device: PictureDevice | null, 
   })();
 
   return {
+    /** Which project on which server these are the pictures of: the same on every page of it. */
+    home: prefix,
     /**
      * Keep a picture put on a board here: on this device, then sent to the server, each time it is
      * put there (the server keeps a picture no board uses only for a time: it may no longer have one
@@ -338,7 +344,7 @@ export function projectPictures(join: SharedJoin, device: PictureDevice | null, 
     /** How a picture stands on this page, by name. */
     view: (name: string): PictureView => pictures.get(name)?.view ?? LOADING,
     watch,
-    /** A picture's bytes, fetched if need be (an export's); rejects, in words for the user, when they cannot be had now. */
+    /** A picture's bytes, fetched if need be (to take it out of the project, see carry.ts); rejects, in words for the user, when they cannot be had now. */
     read(name: string): Promise<Blob> {
       const p = entry(name);
       return new Promise((resolve, reject) => {

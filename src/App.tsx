@@ -172,7 +172,7 @@ function useHotkeys() {
       if (files.length) void insertImages(files);
       else if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(text)) void insertImages([new File([text], 'pasted.svg', { type: 'image/svg+xml' })]);
       else if (text.trim()) insertText(text.replace(/\r\n?/g, '\n').trim());
-      else pasteClipboard();
+      else void pasteClipboard();
     };
     // A button clicked with the mouse lets go of the focus Chrome gives it (WebKit gives none), so
     // the next Space or Enter is the board's, not that button pressed again.

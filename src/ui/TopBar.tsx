@@ -3,7 +3,7 @@ import { fromYaml } from '../model/dsl';
 import { lookingNote, projectLookingOnly } from '../collab/role';
 import { SHARED_SO_FAR } from '../collab/scope';
 import { randomId } from '../model/ids';
-import { type CollabState, type State, emptyDoc, saveNow, useStore, useTakes } from '../model/store';
+import { type CollabState, type State, duplicateBoard, emptyDoc, saveNow, useStore, useTakes } from '../model/store';
 import { tidy } from '../model/tidy';
 import { kindOf } from '../model/kinds';
 import { openComments } from '../model/comments';
@@ -150,7 +150,7 @@ export function TopBar() {
         {ICON.plus}
         新しいボード
       </button>
-      <button className="ghost" data-tip="このボードをまるごと複製して、コピーを開く（図形の複製は ⌘D）" onClick={async () => st().newBoard({ ...(await inlineImages(doc)), id: randomId(), meta: { ...doc.meta, title: `${doc.meta.title} のコピー` } })}>
+      <button className="ghost" data-tip="このボードをまるごと複製して、コピーを開く（図形の複製は ⌘D）" onClick={() => void duplicateBoard()}>
         {ICON.duplicate}
         ボードを複製
       </button>

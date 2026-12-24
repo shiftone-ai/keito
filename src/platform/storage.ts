@@ -421,7 +421,7 @@ export async function externalize(doc: Doc, backend: Backend): Promise<Doc> {
   return { ...doc, nodes };
 }
 
-const toDataUrl = (blob: Blob): Promise<string> =>
+export const toDataUrl = (blob: Blob): Promise<string> =>
   new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result));
