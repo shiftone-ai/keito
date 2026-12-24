@@ -144,6 +144,31 @@ describe('undoing after the version written elsewhere was read in', () => {
     expect([pc(file)?.x, file.meta.title]).toEqual([5, 'two']);
   });
 
+  it('still brings it back, once undone and redone, after the board was written elsewhere once more', async () => {
+    const w = await reloaded(await start(own()), moved, titled('one'));
+    await undone(w);
+    w.s().redo();
+    await wait(1500);
+    w.elsewhere('aaa', titled('two'));
+    await wait(1000);
+    const file = await undone(w);
+    expect([pc(file)?.x, file.meta.title]).toEqual([5, 'two']);
+  });
+
+  it('still brings it back after a shared device was renamed on another board, and the board was written elsewhere once more', async () => {
+    const w = await reloaded(await start(board('aaa', [shared(), device('n2')]), board('bbb')), (w) => w.s().updateNode('n2', { x: 5 }), titled('one'));
+    w.s().openBoard('bbb');
+    await wait(500);
+    w.s().updateNode('n1', { text: 'new' });
+    await wait(2000);
+    w.s().openBoard('aaa');
+    await wait(500);
+    w.elsewhere('aaa', titled('two'));
+    await wait(1000);
+    const file = await undone(w);
+    expect([at(file, 'n2')?.x, pc(file)?.text, file.meta.title]).toEqual([5, 'new', 'two']);
+  });
+
   it('still brings back the edits of two versions read in, after the board was written elsewhere once more', async () => {
     const w = await reloaded(await start(own()), moved, titled('one'));
     await reloaded(w, (w) => w.s().updateNode('n2', { x: 7 }), titled('two'));
