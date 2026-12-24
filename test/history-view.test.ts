@@ -176,6 +176,18 @@ describe('going back to an older state', () => {
     expect(device(w.shown())).toMatchObject({ x: 50, text: 'new' });
   });
 
+  it('is not followed by another state that was still being read', async () => {
+    const w = await start();
+    await w.look();
+    w.slowStates(300);
+    w.s().viewRevision(w.s().doc.revisions!.at(-1)!.id);
+    await wait(10);
+    w.s().restoreRevision();
+    await wait(1000);
+    expect(w.s().viewing).toBeNull();
+    expect(device(w.shown()).x).toBe(0);
+  });
+
   it('is called off by an edit made after leaving that state', async () => {
     const w = await start();
     await w.look();
