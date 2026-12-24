@@ -6,6 +6,7 @@ import { boardPictureNames } from './boardPictures';
 import { type SharedBoardInfo, addBoard, boardLines, boardList, boardNodes, deleteBoard, deletedBoardList, renameBoard, restoreBoard } from './boards';
 import { type DeviceLink, linkedTo, shareKey, sharedDevices, writeLink } from './devices';
 import type { BoardEdit } from './edits';
+import { BoardHistory } from './history';
 import { type DeviceState, type DeviceStore, type KeptProject, keepCopy, turnedAway, viewed } from './kept';
 import { type BoardParts, SCHEMA, boardDoc, projectTitle, renameProject, writeEdit } from './model';
 import { type PictureDevice, projectPictures } from './pictures';
@@ -268,7 +269,7 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
     if (!history || history.scope[0] !== nodes || history.scope[1] !== lines) {
       history?.destroy();
       // Not grouped by how soon edits follow each other: each is a step of its own unless it joins the last (see edit).
-      history = new Y.UndoManager([nodes, lines, devices], {
+      history = new BoardHistory([nodes, lines, devices], {
         trackedOrigins: new Set([drawing]),
         captureTimeout: Infinity,
         captureTransaction: (tr) => tr.origin !== drawing || tr.meta.get(EDITED) === board,
