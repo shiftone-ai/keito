@@ -339,6 +339,9 @@ test('a cable’s label and note typed in the inspector by two browsers are on t
   await a.keyboard.type(' 1');
   await a.keyboard.press('Enter');
   await expect(field(b, '文（改行できます）')).toHaveValue('主 本線 1');
+  await expect(b.locator('#canvas').getByText('主 本線 1')).toHaveCount(1);
+  await openList(b, 'ケーブルリスト');
+  await expect(await cell(b, 0, 'ラベル')).toHaveText('主 本線 1');
   await saved(a);
   expect([...a.errors, ...b.errors]).toEqual([]);
 });
