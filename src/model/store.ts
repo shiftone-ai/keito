@@ -1315,7 +1315,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     pullIn();
     const now = useStore.getState();
     const mine = leading(now.doc, fellows(now));
-    if (fellows(now).some((d) => pull(d, mine) !== d)) schedulePush();
+    if (fellows(now).some((d) => pull(d, mine) !== d)) return schedulePush();
+    if (reading !== 'done') return;
+    // Whoever wrote them there, the edits every other board has are sent.
+    const copies = catalog(fellows(now));
+    unsent.forEach((edit, key) => !copies.some((e) => e.node.shared === key && lacks(e.node, edit)) && unsent.delete(key));
   }
 
   /** Whether one of the boards written elsewhere has a shared thing changed since it was edited here, without the edit: taking it in would lose the edit. */
@@ -1436,7 +1440,6 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const current = scope();
     const project = s.doc.meta.project?.trim();
     const mine = leading(s.doc, fellows(s));
-    const sent = new Map(unsent);
     const seen = new Map<string, Doc | null>();
     let failed = false;
     for (const d of fellows(s)) {
@@ -1464,9 +1467,6 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (failed || reading === 'failed') return rereadLater();
     if (reading === 'pending') return;
     rereads = 0;
-    const copies = catalog([...seen.values()].filter(found));
-    for (const [key, edit] of sent)
-      if (unsent.get(key) === edit && !copies.some((e) => e.node.shared === key && lacks(e.node, edit))) unsent.delete(key);
     reconcile();
   }
 
