@@ -113,7 +113,10 @@ export function mineOnto(base: Doc, changed: Doc, theirs: Doc): Doc {
   const part = (d: Doc, k: 'meta' | 'signalColors' | 'listOrder'): Fields => (d[k] ?? {}) as Fields;
   const merged = fields(base as unknown as Fields, mine as unknown as Fields, theirs as unknown as Fields) as unknown as Doc;
   const next: Doc = { ...merged, meta: fields(part(base, 'meta'), part(mine, 'meta'), part(theirs, 'meta')) as unknown as Doc['meta'], serial: theirs.serial, revisions: theirs.revisions };
-  for (const k of ['signalColors', 'listOrder'] as const) if (next[k] && theirs[k]) Object.assign(next, { [k]: fields(part(base, k), part(mine, k), part(theirs, k)) });
+  for (const k of ['signalColors', 'listOrder'] as const) {
+    const entries = fields(part(base, k), part(mine, k), part(theirs, k));
+    Object.assign(next, { [k]: Object.keys(entries).length ? entries : undefined });
+  }
   const ids = allIds(next);
   const had = new Set([base, mine, theirs].flatMap((d) => [...allIds(d)]));
   const there = ({ node, port }: EdgeEnd): boolean => ids.has(node) && (!port || ids.has(`${node}/${port}`) || !had.has(`${node}/${port}`));

@@ -186,6 +186,15 @@ describe('undoing after the version written elsewhere was read in', () => {
     expect((await undone(w)).signals?.map((x) => x.id).sort()).toEqual(['mine', 'theirs']);
   });
 
+  it('takes back the last colour chosen here, and keeps one chosen there', async () => {
+    const w = await reloaded(
+      await start({ ...own(), signalColors: { data: '#111111' } }),
+      (w) => w.s().mutate((d) => ({ ...d, signalColors: undefined })),
+      (d) => ({ ...d, signalColors: { ...d.signalColors, video: '#222222' } }),
+    );
+    expect((await undone(w)).signalColors).toEqual({ video: '#222222' });
+  });
+
   it('can be redone', async () => {
     const w = await reloaded(await start(own()), moved, titled('elsewhere'));
     await undone(w);
