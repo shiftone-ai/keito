@@ -32,7 +32,7 @@ async function edited(doc: Doc) {
   const spare = ws.getRow(ws.rowCount + 2);
   spare.getCell(4).value = '予備ケーブル一式';
   spare.getCell(7).value = 1;
-  return Buffer.from(await wb.xlsx.writeBuffer()).buffer as ArrayBuffer;
+  return new Uint8Array(await wb.xlsx.writeBuffer()).buffer;
 }
 
 describe('bringing a workbook up to date', () => {
