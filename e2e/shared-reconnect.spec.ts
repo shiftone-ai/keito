@@ -43,6 +43,17 @@ async function launch(baseURL: string | undefined, told: string[]): Promise<{ co
   return { context, page };
 }
 
+/** Close the browser once the project is written on this device: the top bar tells of the server's copy only. */
+async function closeKept(context: BrowserContext, page: Page): Promise<void> {
+  const device = () =>
+    page.evaluate(async (store) => {
+      const { useStore } = (await import(store)) as typeof import('../src/model/store');
+      return useStore.getState().collab?.device;
+    }, '/src/model/store.ts');
+  await expect.poll(device).toBe('saved');
+  await context.close();
+}
+
 const shape = (page: Page) => page.locator('#canvas rect[width="160"][height="80"]').first();
 /** Where the shape is on the board (its own coordinates, not the screen's). */
 const placeOf = async (page: Page) => ({ x: Number(await shape(page).getAttribute('x')), y: Number(await shape(page).getAttribute('y')) });
@@ -130,13 +141,13 @@ test('a project opened with a viewer invite opens again offline after the browse
   await expect.poll(storedPlace).not.toEqual({ x: 0, y: 0 });
   await expect(state(page)).toHaveText('共同編集先に保存済み');
   const moved = await placeOf(page);
-  await context.close();
+  await closeKept(context, page);
 
   // The copy the editor left becomes the viewer's.
   ({ context, page } = await launch(baseURL, []));
   await page.goto(link(viewer));
   await expect(state(page)).toHaveText('閲覧のみ');
-  await context.close();
+  await closeKept(context, page);
   const { port } = server;
   await server.kill();
 
@@ -172,7 +183,7 @@ test('a project last opened to edit is only looked at once the server lets a vie
   let { context, page } = await launch(baseURL, told);
   await page.goto(link(token));
   await expect(state(page)).toHaveText('共同編集先に保存済み');
-  await context.close();
+  await closeKept(context, page);
   const { port } = server;
   await server.kill();
 
@@ -183,7 +194,7 @@ test('a project last opened to edit is only looked at once the server lets a vie
   server = await startServer(data, port);
   await expect(state(page)).toHaveText('閲覧のみ', { timeout: 30_000 });
   await expect(rectTool(page)).toHaveCount(0);
-  await context.close();
+  await closeKept(context, page);
 
   administer(data, (store) => store.revokeGrant(viewer.id));
   ({ context, page } = await launch(baseURL, told));
