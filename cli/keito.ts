@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Conflict, SERVER_FILE, boardsRoot, store } from '../server/store';
 import { DSL_GUIDE, fromYaml, toYaml } from '../src/model/dsl';
-import { catalog, pull, stamp } from '../src/model/shared';
+import { catalog, pull, stamp, withSharedNow } from '../src/model/shared';
 import { fitLegends } from '../src/model/legend';
 import { TABLES, type Table, checkTable, toCsv } from '../src/model/lists';
 import { safeName } from '../src/model/names';
@@ -358,7 +358,8 @@ async function main(): Promise<void> {
       const entry = stateOf(doc, args[1]);
       const old = readBoard(boards.readState(doc.id, entry.id));
       if (!old) fail(`「${labelOf(entry)}」の図が見つかりません`);
-      save(doc, { ...old, id: doc.id }, serial, { source: 'restore' });
+      // The shared devices stay as the project has them now, as when the app goes back to a state.
+      save(doc, withSharedNow({ ...old, id: doc.id }, doc, projectBoards(doc)), serial, { source: 'restore' });
       return void console.log(`「${labelOf(entry)}」に戻しました`);
     }
 

@@ -464,6 +464,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       restoreRevision: () => void inStore(async (b, current) => {
         const { viewing } = get();
         if (!viewing) return;
+        // Another state still being read is not wanted any more.
+        viewRequest++;
         // What is replaced goes into the history first, so going back is never a loss.
         await snapshot(b, get().doc, { source: 'restore', summary: `${viewing.entry.name ?? 'この時点'}に戻す前` });
         // The user went back to the board, or on to another state, meanwhile.
@@ -1176,7 +1178,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   // A tool the board's kind does not offer (left armed from another board, or before the kind
   // changed) goes back to selecting: its button is not even on the toolbar.
   subscribe((s) => {
-    if (s.tool !== 'select' && s.tool !== 'pan' && !KINDS[s.doc.kind ?? 'system']?.tools.includes(s.tool)) set({ tool: 'select' });
+    if (s.tool !== 'select' && s.tool !== 'pan' && !KINDS[shownDoc(s).kind ?? 'system']?.tools.includes(s.tool)) set({ tool: 'select' });
   });
 
   subscribe((s, prev) => target.local?.changed(s, prev));
