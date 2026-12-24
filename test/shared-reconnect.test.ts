@@ -6,6 +6,8 @@ import * as Y from 'yjs';
 import { type SharedProject, joinProject } from '../src/collab/client';
 import { type ProjectSeed, SCHEMA, boardDoc } from '../src/collab/model';
 import type { DeviceStore } from '../src/collab/kept';
+import type { Role } from '../src/collab/protocol';
+import { lookingOnly } from '../src/collab/role';
 import { allIds } from '../src/model/ids';
 import { makeNode } from '../src/model/presets';
 import type { Node } from '../src/model/types';
@@ -405,6 +407,113 @@ describe('a device the server turns away with nothing of its own unsent', { time
     await server.kill();
     const c = await editor({ device: device.store, url: down });
     expect(c.s().collab?.project).toBe(seed.id);
+  });
+});
+
+describe('a project last opened with a viewer invite', { timeout: 30_000 }, () => {
+  const invite = (role: Role) => administer(data, (store) => store.addGrant(seed.id, role));
+
+  /** Someone who opened the project with a viewer's invite, saw the shape moved to (240, 120), then closed the page as the server went down. */
+  async function viewed(device: ReturnType<typeof memoryDevice>, credential: string): Promise<void> {
+    const v = await editor({ device: device.store, token: credential });
+    const a = await editor();
+    a.drag(seed.shape.id, 240, 120);
+    await a.stored();
+    await until(() => v.node(seed.shape.id)?.x === 240, 5_000, "the editor's move to reach the viewer");
+    a.session.dispose();
+    v.session.dispose();
+    await until(() => device.kept.size === 1, 5_000, 'the project to be kept on this device');
+    await server.kill();
+  }
+
+  it('opens offline as last seen, only to be looked at, and takes no edit', async () => {
+    const device = memoryDevice();
+    const viewer = invite('viewer').token;
+    await viewed(device, viewer);
+
+    const v = await editor({ device: device.store, token: viewer });
+    await v.offline();
+    expect(v.s().collab).toMatchObject({ project: seed.id, role: 'viewer', pending: 0 });
+    expect(lookingOnly(v.s())).toBe(true);
+    expect(v.s().collab?.takes('rect')).toBe(false);
+    v.drag(seed.shape.id, 10, 10);
+    v.s().removeIds([seed.shape.id]);
+    expect(at(v.node(seed.shape.id))).toEqual({ x: 240, y: 120 });
+    expect(v.s().collab?.pending).toBe(0);
+  });
+
+  it.each<[Role, Role]>([['viewer', 'editor'], ['editor', 'viewer']])('changes on screen from %s to %s once the server says so, and opens offline as that after', async (was, now) => {
+    const device = memoryDevice();
+    const { port } = server;
+    await viewed(device, invite(was).token);
+    const credential = invite(now).token;
+    const b = await editor({ device: device.store, token: credential });
+    await b.offline();
+    expect(lookingOnly(b.s())).toBe(was === 'viewer');
+
+    server = await startServer(data, port);
+    await until(() => b.s().collab?.link === 'online', 15_000, 'the server to let this device in');
+    expect(b.s().collab?.role).toBe(now);
+    expect(lookingOnly(b.s())).toBe(now === 'viewer');
+    b.drag(seed.shape.id, 300, 40);
+    await b.stored();
+    expect(onServer().shape).toEqual(now === 'editor' ? { x: 300, y: 40 } : { x: 240, y: 120 });
+    await b.kept();
+    b.session.dispose();
+    await server.kill();
+    const c = await editor({ device: device.store, token: credential });
+    await c.offline();
+    expect(lookingOnly(c.s())).toBe(now === 'viewer');
+  });
+
+  it('is left once its invite is found revoked, and does not open offline after', async () => {
+    const device = memoryDevice();
+    const { port } = server;
+    const viewer = invite('viewer');
+    await viewed(device, viewer.token);
+    const v = await editor({ device: device.store, token: viewer.token });
+    administer(data, (store) => store.revokeGrant(viewer.id));
+    server = await startServer(data, port);
+    await until(() => v.s().collab === null, 15_000, 'the revoke to be heard');
+    v.session.dispose();
+    await server.kill();
+
+    const back = await editor({ device: device.store, token: viewer.token });
+    expect(back.s().collab).toBeNull();
+    expect(back.s().doc.id).toBe('local');
+  });
+
+  it('keeps on this device the edits an editor makes offline on another page of it', async () => {
+    const device = memoryDevice();
+    const a = await editor({ device: device.store });
+    const v = await editor({ device: device.store, token: invite('viewer').token });
+    await server.kill();
+    await Promise.all([a.offline(), v.offline()]);
+    a.drag(seed.shape.id, 300, 40);
+    await a.kept();
+    // The viewer's page writes the copy once more as it closes: the edit is not turned away by that.
+    v.session.dispose();
+    await new Promise((r) => setTimeout(r, 100));
+    a.session.dispose();
+
+    const b = await editor({ device: device.store });
+    expect(b.s().collab).toMatchObject({ pending: 1, refusal: null });
+    expect(lookingOnly(b.s())).toBe(false);
+  });
+
+  it('opens from a copy kept without a role only when it was kept as editable', async () => {
+    const device = memoryDevice();
+    await viewed(device, invite('editor').token);
+    const [key, { state, pending }] = [...device.kept][0];
+    device.kept.set(key, { state, pending, editable: true });
+    const a = await editor({ device: device.store });
+    expect(a.s().collab?.project).toBe(seed.id);
+    expect(lookingOnly(a.s())).toBe(false);
+    a.session.dispose();
+
+    device.kept.set(key, { state, pending, editable: false });
+    const b = await editor({ device: device.store });
+    expect(b.s().collab).toBeNull();
   });
 });
 

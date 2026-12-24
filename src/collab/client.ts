@@ -6,7 +6,7 @@ import { boardPictureNames } from './boardPictures';
 import { type SharedBoardInfo, addBoard, boardLines, boardList, boardNodes, deleteBoard, deletedBoardList, renameBoard, restoreBoard } from './boards';
 import { type DeviceLink, linkedTo, shareKey, sharedDevices, writeLink } from './devices';
 import type { BoardEdit } from './edits';
-import { type DeviceState, type DeviceStore, type KeptProject, keepCopy } from './kept';
+import { type DeviceState, type DeviceStore, type KeptProject, keepCopy, turnedAway, viewed } from './kept';
 import { type BoardParts, SCHEMA, boardDoc, projectTitle, renameProject, writeEdit } from './model';
 import { type PictureDevice, projectPictures } from './pictures';
 import { projectPresence } from './presence';
@@ -26,10 +26,10 @@ export interface SharedJoin {
 
 /**
  * How this client stands with the server. `role`: what the server let this client in to do, null until
- * it has said (the project opened from the copy kept on this device, offline); `pending`: edits and
- * pictures (see pictures.ts) made here and not yet confirmed stored (edits, once 'refused', never to
- * be); `failure`: why the last store failed (they are sent again); `refusal`: why the link is
- * 'refused'. `device`: whether the project and its pictures still to be sent are kept on this device
+ * it has said (the project opened from the copy kept on this device, offline), but for a viewer's
+ * copy, opened as 'viewer'; `pending`: edits and pictures (see pictures.ts) made here and not yet
+ * confirmed stored (edits, once 'refused', never to be); `failure`: why the last store failed (they
+ * are sent again); `refusal`: why the link is 'refused'. `device`: whether the project and its pictures still to be sent are kept on this device
  * as this page holds them (see kept.ts), and `deviceFailure`, why not while it is 'failed'.
  * The edits in `pending` are counted by operation, as the user made them (see unsent.ts).
  */
@@ -61,7 +61,8 @@ export interface Steps {
  * The project is kept on `device` as it changes, its unconfirmed edits included (see kept.ts). A
  * project kept there, which the server last let this device edit, opens from there before the server
  * answers, or without it while offline; its unconfirmed edits are sent once the server has let this
- * client in again as an editor. Turned away (by the server, now or when last asked) with edits not
+ * client in again as an editor. One kept as a viewer's opens the same way, to be looked at only, until
+ * the server says otherwise. Turned away (by the server, now or when last asked) with edits not
  * sent, the project stays as this device holds it, 'refused', never sending them, until `discard`:
  * the user takes them out or lets them go. Any other project opens only from the server. Its pictures
  * are kept on `pictureDevice` (see pictures.ts).
@@ -124,10 +125,11 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       takeIn(kept);
       joined = true;
       // Not asked again: the server let nothing of it in, and answering now it would not say what to do with the edits it turned away.
-      if (!kept.editable) [status.link, status.refusal] = ['refused', kept.refusal ?? 'no-access'];
+      if (turnedAway(kept)) [status.link, status.refusal] = ['refused', kept.refusal ?? 'no-access'];
+      if (viewed(kept)) status.role = 'viewer';
       settle.resolve();
       notify();
-      if (!kept.editable) return;
+      if (turnedAway(kept)) return;
     }
     provider = connect();
     presence.attach(provider);
@@ -203,16 +205,18 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
   }
 
   /**
-   * The server let this client in with `role`. A viewer's copy kept on this device is kept as one the
-   * server turned away (see kept.ts): it does not open as editable again, and its unconfirmed edits,
-   * made while the server let this device edit, are never sent under the viewer's invite. Holding
-   * such edits, the client is turned away 'read-only': they stay on screen, to be taken out.
+   * The server let this client in with `role`, which is recorded in the copy kept on this device (see
+   * kept.ts): a viewer's does not open as editable again. Unconfirmed edits, made while the server
+   * let this device edit, are never sent under a viewer's invite. Holding such edits, the client is
+   * turned away 'read-only': they stay on screen, to be taken out.
    */
   function admit(role: Role): void {
     if (closed || status.role === role) return;
     status.role = role;
+    copy.admitted(role);
     if (role === 'viewer' && pending.size) return refuse('read-only');
-    if (role === 'viewer') copy.refused('read-only');
+    // Not before the project is on screen: this page holds nothing of it to keep (it is kept once synced).
+    if (joined) copy.changed();
     notify();
   }
 
