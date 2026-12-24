@@ -500,7 +500,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         snapBase = doc;
         baseKept = doc === viewing.doc;
         // The old drawing becomes the board (and is saved); undo brings back what it replaced.
-        sharing(() => set({ doc: { ...doc, revisions: before.revisions }, viewing: null, past: [before], future: [], selection: [], editing: null }));
+        sharing(() => set({ doc: { ...doc, revisions: before.revisions }, viewing: null, past: [before], future: [], reloaded: [], selection: [], editing: null }));
       }),
       deleteRevision: (id) => void inStore(async (b) => {
         if (get().viewing) return;
