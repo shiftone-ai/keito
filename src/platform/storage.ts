@@ -203,8 +203,8 @@ export interface Unsaved {
 /** Edits pages closed on: keito:unsaved:<board id>:<page>, each page's its own. */
 const unsavedKey = (page: string, id: string): string => `keito:unsaved:${id}:${page}`;
 
-/** Keep in this browser what a page closes on, in place of what that page kept of the board before. */
-export const keepUnsaved = (kept: Unsaved): void => setRoomy(unsavedKey(kept.page, kept.doc.id), JSON.stringify(kept));
+/** Keep in this browser what a page closes on, in place of what that page kept of the board before; throws when there is no room, nothing else making way unasked. */
+export const keepUnsaved = (kept: Unsaved): void => localStorage.setItem(unsavedKey(kept.page, kept.doc.id), JSON.stringify(kept));
 
 /** Let go of what a page kept of a board. */
 export const dropUnsaved = (page: string, id: string): void => localStorage.removeItem(unsavedKey(page, id));
