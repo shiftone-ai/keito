@@ -218,7 +218,10 @@ const widthsFromFolder = (page: Page) =>
   );
 
 test('a picture of a shared board is shown on the board duplicated from it, and on a board of this machine it is pasted on', async ({ browser }) => {
-  const a = await newBrowser(browser);
+  const context = await browser.newContext();
+  // A copy on the board empties the system clipboard, which may hold text an earlier test left there.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const a = await openLink(context);
   await insert(a, svgFile('持ち出し'));
   await expect(shown(a)).toHaveCount(1);
   await expect(a.locator('.save-state')).toHaveText('共同編集先に保存済み');
