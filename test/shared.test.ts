@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { catalog, deviceOf, newest, withSharedNow } from '../src/model/shared';
+import { catalog, deviceOf, newest, pull, withSharedNow } from '../src/model/shared';
 import type { DeviceNode, Doc } from '../src/model/types';
 import { blank } from './helpers';
 
@@ -18,6 +18,13 @@ describe('shared things', () => {
     const system: Doc = { ...blank('sys'), nodes: [device('pc', 'main-pc', { shared: 'k1', sharedAt: 1 })] };
     const other: Doc = { ...blank('sys2'), nodes: [device('pc', 'renamed', { shared: 'k1', sharedAt: 2 })] };
     expect(deviceOf(catalog([system, other]), 'k1')?.text).toBe('renamed');
+  });
+
+  it('keeps an address typed on a board since its project was read, when it named a host', () => {
+    const gear: Doc = { ...blank('sys'), nodes: [device('pc', 'pc', { shared: 'k1', sharedAt: 1, ip: 'host' })] };
+    const read: Doc = { ...blank('soft'), kind: 'software', nodes: [device('app', 'app', { shared: 'k2', sharedAt: 1, runsOn: 'k1', ip: 'host' })] };
+    const now: Doc = { ...read, nodes: [device('app', 'app', { shared: 'k2', sharedAt: 2, ip: 'typed' })] };
+    expect(pull(now, catalog([gear, read]))).toBe(now);
   });
 
   it('puts back an earlier drawing with its shared devices, and the host of its software, as they are now', () => {

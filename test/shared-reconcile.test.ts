@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DeviceNode, Doc } from '../src/model/types';
-import { board, editorWindows, pc, shared, wait } from './windows';
+import { at, board, device, editorWindows, pc, shared, wait } from './windows';
 
 const start = editorWindows();
 
@@ -186,14 +186,25 @@ describe('a shared device edited on one board', () => {
 });
 
 describe('boards that differ in what they share', () => {
-  it('are left alone when neither copy says it is newer, however many windows are open', async () => {
-    const bare = (text: string) => [shared({ text, sharedAt: undefined })];
+  it('are brought alike and then left alone when neither copy says it is newer, however many windows are open', async () => {
+    const bare = (text: string, ip: string) => [shared({ text, ip, sharedAt: undefined })];
     const software: Doc = { ...board('ccc', [shared({ id: 'app', shared: undefined, sharedAt: undefined, runsOn: 'pc' })]), kind: 'software' };
-    const w = await start(board('aaa', bare('one')), board('bbb', bare('two')), software);
+    const w = await start(board('aaa', bare('one', '10.0.0.1')), board('bbb', bare('two', '10.0.0.2')), software);
     await w.windowOn('bbb');
     await wait(10_000);
-    expect(w.names('aaa', 'bbb')).toEqual(['one', 'two']);
-    expect(w.box.kept.get('ccc')!.serial).toBe(1);
+    expect(w.names('aaa', 'bbb')).toEqual(['one', 'one']);
+    expect(['aaa', 'bbb'].map((id) => pc(w.file(id))?.ip)).toEqual(['10.0.0.1', '10.0.0.1']);
+    expect(at(w.file('ccc'), 'app')).toMatchObject({ host: 'one', ip: '10.0.0.1' });
+    const serials = () => [...w.box.kept.values()].map((k) => k.serial);
+    const settled = serials();
+    await wait(30_000);
+    expect(serials()).toEqual(settled);
+  });
+
+  it('keep what only one of them has when neither copy says it is newer', async () => {
+    const w = await start(board('aaa', [shared({ ip: undefined, maker: 'maker', sharedAt: undefined })]), board('bbb', [shared({ ip: '10.0.0.2', sharedAt: undefined })]));
+    await wait(5000);
+    for (const id of ['aaa', 'bbb']) expect(pc(w.file(id))).toMatchObject({ maker: 'maker', ip: '10.0.0.2' });
   });
 
   it('are not written again and again after one of them is deleted elsewhere', async () => {
@@ -206,6 +217,32 @@ describe('boards that differ in what they share', () => {
     await wait(30_000);
     expect(w.names('ccc')).toEqual(['new']);
     expect(load.mock.calls.length).toBe(reads);
+  });
+});
+
+describe('software shared by two boards, one of which names the device it runs on', () => {
+  const software = (id: string, p: Partial<DeviceNode> = {}): Doc => ({ ...board(id, [device('app', { shared: 'app', sharedAt: 1, ...p })]), kind: 'software' });
+  const addresses = (w: Awaited<ReturnType<typeof start>>) => ['bbb', 'ccc'].map((id) => at(w.file(id), 'app')?.ip);
+
+  it('has the new address of the device on both boards once it is changed', async () => {
+    const w = await start(board('aaa'), software('bbb', { runsOn: 'pc' }), software('ccc'));
+    w.s().updateNode('n1', { ip: 'new' });
+    await wait(5000);
+    expect(addresses(w)).toEqual(['new', 'new']);
+  });
+
+  it('has the address of another device on both boards once it runs on that one', async () => {
+    const other = device('n2', { shared: 'pc2', sharedAt: 1, ip: 'other' });
+    const w = await start(software('bbb', { runsOn: 'pc' }), software('ccc'), board('aaa', [shared(), other]));
+    w.s().runOn('app', { board: 'aaa', boardTitle: 'aaa', kind: undefined, node: other });
+    await wait(5000);
+    expect(addresses(w)).toEqual(['other', 'other']);
+  });
+
+  it('has it on a board left with the old address once that is opened', async () => {
+    const w = await start(software('ccc'), software('bbb', { runsOn: 'pc', ip: 'new' }), board('aaa', [shared({ ip: 'new', sharedAt: 2 })]));
+    await wait(5000);
+    expect(addresses(w)).toEqual(['new', 'new']);
   });
 });
 

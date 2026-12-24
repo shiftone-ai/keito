@@ -44,30 +44,44 @@ export function catalog(boards: Doc[]): Entry[] {
   return boards.flatMap((d) => d.nodes.filter(canShare).filter((n) => n.text.trim()).map((node) => ({ board: d.id, boardTitle: d.meta.title, kind: d.kind, node })));
 }
 
-/**
- * Which copy speaks for a shared thing when none says when it was changed (keys written by hand
- * in YAML): the copy on a system board.
- */
-const weight = (kind: Doc['kind']): number => ((kind ?? 'system') === 'system' ? 1 : 0);
+type Copy = Pick<Entry, 'board' | 'kind' | 'node'>;
 
-/** Whether copy `a` wins over copy `b`: the newer one, or with no time on either, the weightier. */
-function wins(a: ShareNode, aKind: Doc['kind'], b: ShareNode, bKind: Doc['kind']): boolean {
-  const ta = a.sharedAt ?? 0;
-  const tb = b.sharedAt ?? 0;
+const onSystemBoard = ({ kind }: Copy): boolean => (kind ?? 'system') === 'system';
+const undatedOnSystem = (c: Copy): boolean => !c.node.sharedAt && onSystemBoard(c);
+const byBoard = (a: Copy, b: Copy): number => (a.board < b.board ? -1 : a.board > b.board ? 1 : 0);
+
+function wins(a: Copy, b: Copy): boolean {
+  const ta = a.node.sharedAt ?? 0;
+  const tb = b.node.sharedAt ?? 0;
   if (ta || tb) return ta > tb;
-  return weight(aKind) > weight(bKind);
+  return onSystemBoard(a) && !onSystemBoard(b);
 }
 
-/** The version of a shared thing that wins across the project (see `wins`). */
-export function newest(entries: Entry[], key: string): Entry | undefined {
-  let best: Entry | undefined;
-  for (const e of entries) if (e.node.shared === key && (!best || wins(e.node, e.kind, best.node, best.kind))) best = e;
-  return best;
+function firstFilled(copies: Copy[]): ShareNode {
+  const { node } = copies[0];
+  return { ...node, ...Object.fromEntries(DEVICE_FIELDS.map((k) => [k, copies.find((c) => c.node[k]?.trim())?.node[k] ?? node[k]])) };
+}
+
+/**
+ * The version of a shared thing that wins across the project: the newest. With no time on any copy,
+ * those on system boards speak together, each particular from the first board (by id) to have it.
+ */
+export function newest(copies: Copy[], key: string): Copy | undefined {
+  const same = copies.filter((c) => c.node.shared === key).sort(byBoard);
+  if (!same.length) return undefined;
+  const best = same.reduce((a, b) => (wins(b, a) ? b : a));
+  return undatedOnSystem(best) ? { ...best, node: firstFilled(same.filter(undatedOnSystem)) } : best;
 }
 
 /** The device behind a key (what software runs on): the copy that wins, as for every shared thing. */
 export function deviceOf(entries: Entry[], key: string): DeviceNode | undefined {
   return newest(entries, key)?.node;
+}
+
+/** The key of the device a thing runs on: its own, or for software that names none, that of the software it is linked to. */
+export function runsOnOf(n: ShareNode, kind: Doc['kind'], entries: Entry[]): string | undefined {
+  if (n.runsOn || kind !== 'software' || !n.shared) return n.runsOn;
+  return newest(entries.filter((e) => e.node.runsOn), n.shared)?.node.runsOn;
 }
 
 /** A device's name as the host of software ("メインPC"), first line only. */
@@ -77,28 +91,24 @@ export const deviceName = (d: Pick<DeviceNode, 'text'>): string => d.text.split(
 export const hostName = (d: Pick<DeviceNode, 'text' | 'host'>): string => d.host?.trim() || deviceName(d);
 
 /**
- * The open board brought up to date with the rest of the project: shared nodes take newer
- * particulars from elsewhere, software takes the host of the device it runs on. Returns the same doc
- * when nothing changed.
+ * A board brought up to date with its project (`entries`): shared nodes
+ * take the particulars that win, software the host of the device it runs on (see `runsOnOf`).
+ * Returns the same doc when nothing changed.
  */
 export function pull(doc: Doc, entries: Entry[]): Doc {
   const others = entries.filter((e) => e.board !== doc.id);
+  const project = [...catalog([doc]), ...others];
   let changed = false;
   const nodes = doc.nodes.map((n) => {
-    let next: Node = n;
-    if (canShare(n) && n.shared) {
-      const best = newest(others, n.shared);
-      if (best && wins(best.node, best.kind, n, doc.kind)) {
-        const taken = takeFrom(n, best.node);
-        if (signature(taken) !== signature(n) || taken.sharedAt !== n.sharedAt) next = taken;
-      }
-    }
-    if (next.type === 'device' && next.runsOn) {
-      const host = deviceOf(entries, next.runsOn);
-      const want = host ? { host: hostName(host), ip: host.ip } : null;
-      if (want && (want.host !== next.host || want.ip !== next.ip)) next = { ...next, ...want };
-    }
-    if (next !== n) changed = true;
+    if (!canShare(n)) return n;
+    const own: Copy = { board: doc.id, kind: doc.kind, node: n };
+    const best = n.shared ? newest([own, ...others], n.shared) : undefined;
+    const taken = best && (undatedOnSystem(best) || wins(best, own)) ? takeFrom(n, best.node) : n;
+    const runsOn = runsOnOf(n, doc.kind, project);
+    const host = runsOn ? deviceOf(project, runsOn) : undefined;
+    const next = host ? { ...taken, host: hostName(host), ip: host.ip } : taken;
+    if (signature(next) === signature(n) && next.sharedAt === n.sharedAt) return n;
+    changed = true;
     return next;
   });
   return changed ? { ...doc, nodes } : doc;
@@ -155,12 +165,6 @@ export function alikeButShared(a: Doc, b: Doc): boolean {
       }),
     });
   return sameBoard({ ...own(a), revisions: undefined }, { ...own(b), revisions: undefined });
-}
-
-/** The shared things `boards` agree on, or that `doc` has the newest of: what the others may take from it. Of two copies none of which is newer, neither goes over the other. */
-export function leading(doc: Doc, boards: Doc[]): Entry[] {
-  const theirs = catalog(boards);
-  return catalog([doc]).filter((e) => theirs.every((o) => !e.node.shared || o.node.shared !== e.node.shared || signature(o.node) === signature(e.node) || wins(e.node, e.kind, o.node, o.kind)));
 }
 
 /** An edit of a shared device made on one board: its particulars before and after. */

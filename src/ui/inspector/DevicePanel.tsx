@@ -3,10 +3,11 @@ import { safeUrl } from '../../model/url';
 import { colourKey, ipIssues, quantityOf, unitsOf } from '../../model/lists';
 import { freshId, portIds } from '../../model/ids';
 import { kindOf } from '../../model/kinds';
+import { runsOnOf } from '../../model/shared';
 import { linkClick } from '../../platform/io';
 import { say, shownDoc, useStore, useTakes } from '../../model/store';
 import { type DeviceNode, type Edge, type Port } from '../../model/types';
-import { RunsOn, SharedSection } from '../Shared';
+import { RunsOn, SharedSection, useProject } from '../Shared';
 import { Field, Section, Head, SUPPLY_CATEGORY, CategoryField, Colors, SignalSelect, SignalHowTo, PortName, num } from './fields';
 
 export function DevicePanel({ n }: { n: DeviceNode }) {
@@ -68,6 +69,7 @@ export function DevicePanel({ n }: { n: DeviceNode }) {
   };
   const ports = (side: Port['side']) => n.ports.filter((p) => p.side === side);
   const takes = useTakes();
+  const hosted = runsOnOf(n, soft ? 'software' : undefined, useProject());
   return (
     <>
       <Head title={soft ? '部品' : '機材'} id={n.id} />
@@ -163,13 +165,13 @@ export function DevicePanel({ n }: { n: DeviceNode }) {
       )}
       <Section title={soft ? '動作環境' : 'ネットワーク'}>
         {soft && takes('links') && <RunsOn n={n} />}
-        {soft && n.runsOn && (
+        {soft && hosted && (
           <p className="hint">
             ホスト名 {n.host || '—'}／IP {n.ip || '—'}
             <span style={{ display: 'inline-block' }}>（動作ホストの機材から）</span>
           </p>
         )}
-        {(networked || soft) && !(soft && n.runsOn) && (
+        {(networked || soft) && !(soft && hosted) && (
           <div className="grid2">
             <Field label={soft ? '動作ホストの IP' : 'IP アドレス'} placeholder="192.168.0.10" value={n.ip ?? ''} onChange={(v) => patch({ ip: v || undefined })} />
             <Field label={soft ? '動作ホスト名' : 'ホスト名'} placeholder={soft ? '例: td-main / AWS' : undefined} value={n.host ?? ''} onChange={(v) => patch({ host: v || undefined })} />

@@ -165,17 +165,20 @@ function projectBoards(doc: Doc): Doc[] {
     .filter((d): d is Doc => !!d);
 }
 
+/** A board with its shared things and hosts as its project has them now. */
+const withProject = (doc: Doc): Doc => pull(doc, catalog([doc, ...projectBoards(doc)]));
+
 /** Write the shared things of a board through to the other boards of its project (as the app does). */
 function shareOut(doc: Doc): void {
   const project = doc.meta.project?.trim();
   if (!project) return;
-  const mine = catalog([doc]);
+  const entries = catalog([doc, ...projectBoards(doc)]);
   for (const info of boards.list()) {
     if (info.id === doc.id || (info.project ?? '').trim() !== project) continue;
     const raw = boards.read(info.id);
     const other = readBoard(raw);
     if (!other) continue;
-    const next = pull(other, mine);
+    const next = pull(other, entries);
     if (next === other) continue;
     try {
       // Changed from another board, it keeps its state before in its own history too.
@@ -250,7 +253,7 @@ async function main(): Promise<void> {
       const json = flag('--json');
       // As the app shows it: shared things as the project has them now.
       const { doc: kept } = load(args[0]);
-      const doc = pull(kept, catalog(projectBoards(kept)));
+      const doc = withProject(kept);
       return void process.stdout.write(json ? `${JSON.stringify(doc, null, 2)}\n` : toYaml(doc));
     }
 
@@ -259,7 +262,7 @@ async function main(): Promise<void> {
       const { doc, serial } = load(args[0]);
       // Shared things as the project has them now, as the app takes them in on opening: the edit
       // goes on top of those, so a value only this board still had stale is not pushed back out.
-      const current = pull(doc, catalog(projectBoards(doc)));
+      const current = withProject(doc);
       let next: Doc;
       try {
         next = fitLegends(fromYaml(await input(args[1]), current, relayout));
@@ -269,7 +272,7 @@ async function main(): Promise<void> {
       // Nothing changed: nothing written, nothing added to the history.
       if (fingerprint(next) === fingerprint(fitLegends(current))) return void process.stderr.write('変更はありません（保存していません）\n');
       // Shared things edited in the YAML are the newest of them now, and go to the project's other boards.
-      next = stamp(current, next, Date.now());
+      next = withProject(stamp(current, next, Date.now()));
       save(doc, next, serial);
       shareOut(next);
       return;
@@ -294,7 +297,7 @@ async function main(): Promise<void> {
       // The title (and the kind and project) asked for win over those in the YAML.
       doc = { ...doc, kind: kindArg ? blank.kind : doc.kind, meta: { ...doc.meta, title, ...(projectArg !== undefined ? { project: projectArg } : {}) } };
       // Shared things take what the project's other boards have, and give them what only they have.
-      doc = pull(doc, catalog(projectBoards(doc)));
+      doc = withProject(doc);
       const done = boards.write(doc as never, undefined);
       process.stderr.write(`作成しました: ${done.folder}\n`);
       shareOut(doc);

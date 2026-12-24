@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { KINDS } from '../model/kinds';
-import { type Entry, catalog, deviceName, deviceOf, occurrences } from '../model/shared';
+import { type Entry, catalog, deviceName, deviceOf, occurrences, runsOnOf } from '../model/shared';
 import { shownDoc, useStore } from '../model/store';
 import type { DeviceNode } from '../model/types';
 
 /** Every shareable thing of the open board's project (the open board included). */
-function useProject(): Entry[] {
+export function useProject(): Entry[] {
   const doc = useStore(shownDoc);
   const others = useStore((s) => s.others);
   return useMemo(() => catalog([doc, ...others]), [doc, others]);
@@ -127,18 +127,19 @@ export function RunsOn({ n }: { n: DeviceNode }) {
   const entries = useProject();
   if (!doc.meta.project?.trim()) return null;
   const gear = entries.filter((e) => e.board !== doc.id && e.kind !== 'software');
-  const host = n.runsOn ? deviceOf(entries, n.runsOn) : undefined;
-  const current = n.runsOn ? gear.find((e) => e.node.shared === n.runsOn) : undefined;
-  if (!gear.length && !n.runsOn) return null;
+  const runsOn = runsOnOf(n, doc.kind, entries);
+  const host = runsOn ? deviceOf(entries, runsOn) : undefined;
+  const current = runsOn ? gear.find((e) => e.node.shared === runsOn) : undefined;
+  if (!gear.length && !runsOn) return null;
   return (
     <label className="field">
       <span>動作ホスト（ほかのボードの機材）</span>
       <select
-        value={current ? valueOf(current) : n.runsOn ? '?' : ''}
+        value={current ? valueOf(current) : runsOn ? '?' : ''}
         onChange={(e) => st().runOn(n.id, gear.find((x) => valueOf(x) === e.target.value) ?? null)}
       >
-        <option value="">指定しない（下に手で書く）</option>
-        {n.runsOn && !current && <option value="?">{host ? deviceName(host) : '見つからない機材'}</option>}
+        {(n.runsOn || !runsOn) && <option value="">指定しない（下に手で書く）</option>}
+        {runsOn && !current && <option value="?">{host ? deviceName(host) : '見つからない機材'}</option>}
         <Choices entries={gear} />
       </select>
     </label>

@@ -30,7 +30,7 @@ import { mineOnto } from './mine';
 import { makeNode } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
-import { type Entry, type SharedEdit, type ShareNode, alikeButShared, canShare, catalog, lacks, leading, newKey, pull, stamp, takeFrom, takeNews, withSharedNow } from './shared';
+import { type Entry, type SharedEdit, type ShareNode, alikeButShared, canShare, catalog, lacks, newKey, pull, stamp, takeFrom, takeNews, withSharedNow } from './shared';
 import { type Doc, type Edge, type Node, type Rect, type Revision, type UserPreset, emptyMeta } from './types';
 import type { Pt } from './types';
 import { broughtBack, wasSaved } from './unsaved';
@@ -1378,8 +1378,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (editLost(s.doc, fellows(s))) return save.enterConflict('conflict');
     pullIn();
     const now = useStore.getState();
-    const mine = leading(now.doc, fellows(now));
-    if (fellows(now).some((d) => pull(d, mine) !== d)) return schedulePush();
+    const project = catalog([now.doc, ...fellows(now)]);
+    if (fellows(now).some((d) => pull(d, project) !== d)) return schedulePush();
     if (reading !== 'done') return;
     rereads = 0;
     // Whoever wrote them there, the edits every other board has are sent.
@@ -1520,7 +1520,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (!b || s.saving === 'conflict') return;
     const current = scope();
     const project = s.doc.meta.project?.trim();
-    const mine = leading(s.doc, fellows(s));
+    const entries = catalog([s.doc, ...fellows(s)]);
     const seen = new Map<string, Doc | null>();
     const before = letGo;
     let failed = false;
@@ -1535,7 +1535,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           seen.set(d.id, null);
           continue;
         }
-        const next = pull(fresh, mine);
+        const next = pull(fresh, entries);
         if (next !== fresh) await b.save(next);
         seen.set(d.id, next);
       } catch (e) {
