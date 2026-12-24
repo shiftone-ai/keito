@@ -71,6 +71,45 @@ describe('a shared device edited on one board', () => {
     expect(w.names('aaa', 'bbb')).toEqual(['old', 'old']);
   });
 
+  it('goes nowhere either when let go of while another board was being read to be written', async () => {
+    const w = await start(board('aaa'), board('bbb'));
+    const load = w.backend.load;
+    vi.spyOn(w.backend, 'load').mockImplementation(async (id) => {
+      if (id === 'bbb') await new Promise((r) => setTimeout(r, 1000));
+      return load(id);
+    });
+    w.s().updateNode('n1', { text: 'mine' });
+    await wait(810);
+    w.s().updateNode('n1', { ip: 'mine' });
+    w.box.kept.set('aaa', { doc: board('aaa'), serial: 9 });
+    w.box.notify({ id: 'aaa', serial: 9 });
+    await wait(50);
+    expect(w.s().saving).toBe('conflict');
+    w.s().resolveConflict('reload');
+    await wait(10_000);
+    expect(w.names('aaa', 'bbb')).toEqual(['old', 'old']);
+  });
+
+  it('is no edit of this window any more once the device is linked anew to another board', async () => {
+    const w = await start(board('aaa'), board('bbb'));
+    const other = await w.windowOn('bbb');
+    w.s().updateNode('n1', { text: 'mine' });
+    await wait(100);
+    w.s().unlink('n1');
+    await wait(100);
+    w.s().linkTo('n1', { kind: 'system', board: 'bbb', boardTitle: 'bbb', node: pc(w.file('bbb'))! });
+    await wait(2000);
+    other().updateNode('n1', { text: 'theirs' });
+    await wait(5000);
+    expect([w.s().saving, ...w.names('aaa', 'bbb')]).toEqual(['saved', 'theirs', 'theirs']);
+  });
+
+  it('is not asked about when the page closes with no other board in the project', async () => {
+    const w = await start(board('aaa'));
+    w.s().updateNode('n1', { text: 'new' });
+    expect(w.closing()).toBe(false);
+  });
+
   it('is asked about when the page closes before the other boards have it', async () => {
     const w = await start(board('aaa'), board('bbb'));
     w.s().updateNode('n1', { text: 'new' });
@@ -171,6 +210,21 @@ describe('boards that differ in what they share', () => {
 });
 
 describe('one device shown in two windows', () => {
+  it('are taken in from a board that could not be read at first', async () => {
+    const w = await start(board('aaa'), board('ccc'), board('bbb', [shared({ text: 'newer', sharedAt: 5 })], 'Q'));
+    w.box.kept.set('bbb', { doc: board('bbb', [shared({ text: 'newer', sharedAt: 5 })]), serial: 9 });
+    const load = w.backend.load;
+    let failures = 1;
+    vi.spyOn(w.backend, 'load').mockImplementation(async (id) => {
+      if (id === 'bbb' && failures-- > 0) throw new Error('busy');
+      return load(id);
+    });
+    w.box.notify({ id: 'bbb', serial: 9 });
+    await wait(10_000);
+    expect(failures).toBeLessThan(1);
+    expect(pc(w.s().doc)?.text).toBe('newer');
+  });
+
   it('is updated in the window that has no edit of its own without a question', async () => {
     const w = await start(board('aaa'), board('bbb'));
     const other = await w.windowOn('bbb');
