@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { entryFor } from '../src/model/history';
-import type { Doc } from '../src/model/types';
+import type { Doc, Edge, Node, Port } from '../src/model/types';
 import { stubPage, versionedDisk } from './page';
 import { at, board, device, shared, wait } from './windows';
 
@@ -50,6 +50,9 @@ async function folder(...boards: Doc[]) {
 
 const place = (d: Doc) => at(d, 'n1')?.x;
 const moved = (id: string, x: number) => (d: Doc): Doc => ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, x } : n)) });
+const withNode = (node: Node) => (d: Doc): Doc => ({ ...d, nodes: [...d.nodes, node] });
+const cable = (to: Edge['to']): Edge => ({ id: 'e1', from: { node: 'n1' }, to, signal: 'video', label: '', length: null, arrow: 'none', note: '' });
+const port = (id: string): Port => ({ id, name: id, side: 'left', signal: 'video' });
 const two = () => board('aaa', [device('n1'), device('n2')], '');
 
 describe('an edit the page closes on while the board is written elsewhere', () => {
@@ -86,20 +89,31 @@ describe('an edit the page closes on while the board is written elsewhere', () =
     expect([next.s().unsaved, f.kept(), place(f.file())]).toEqual([[], [], 0]);
   });
 
-  it('stays in the browser while what was brought back cannot be saved', async () => {
-    const f = await closedOn();
+  it('stays offered until what was brought back is saved, and is brought back once however often asked', async () => {
+    const f = await folder(two());
+    const first = await f.open();
+    first.s().mutate(withNode(device('n3', { text: 'mine' })));
+    f.elsewhere(withNode(device('n3', { text: 'theirs' })));
+    await first.close();
     const next = await f.open();
     f.elsewhere(moved('n2', 90));
     next.s().restoreUnsaved();
+    next.s().restoreUnsaved();
     await wait(1000);
-    expect(next.s().saving).toBe('conflict');
-    expect(f.kept()).not.toEqual([]);
+    expect([next.s().saving, next.s().unsaved.length, f.kept().length]).toEqual(['conflict', 1, 1]);
+    expect(next.s().notice).not.toEqual(expect.stringContaining('復元しました'));
+    next.s().restoreUnsaved();
+    next.s().resolveConflict('overwrite');
+    await wait(1000);
+    expect(f.file().nodes.map((n) => 'text' in n && n.text)).toEqual(['old', 'old', 'theirs', 'mine']);
+    expect([next.s().unsaved, f.kept()]).toEqual([[], []]);
+    expect(next.s().notice).toContain('復元しました');
   });
 
   it('stays when it is a cable whose device is gone, until it is let go', async () => {
     const f = await folder(two());
     const first = await f.open();
-    first.s().mutate((d) => ({ ...d, edges: [{ id: 'e1', from: { node: 'n1' }, to: { node: 'n2' }, signal: 'video', label: '', length: null, arrow: 'none', note: '' }] }));
+    first.s().mutate((d) => ({ ...d, edges: [cable({ node: 'n2' })] }));
     f.elsewhere((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== 'n2') }));
     await first.close();
     const next = await f.open();
@@ -107,6 +121,19 @@ describe('an edit the page closes on while the board is written elsewhere', () =
     next.s().restoreUnsaved();
     await wait(1000);
     expect([f.file().edges, next.s().unsaved.length, f.kept().length]).toEqual([[], 1, 1]);
+  });
+
+  it('is brought back with its cable though a device was added under the same id elsewhere', async () => {
+    const f = await folder(two());
+    const first = await f.open();
+    first.s().mutate((d) => ({ ...withNode(device('n3', { ports: [port('p1')] }))(d), edges: [cable({ node: 'n3', port: 'p1' })] }));
+    f.elsewhere(withNode(device('n3', { text: 'theirs' })));
+    await first.close();
+    const next = await f.open();
+    next.s().restoreUnsaved();
+    await wait(1000);
+    expect(f.file().edges.map((e) => at(f.file(), e.to.node)?.text)).toEqual(['old']);
+    expect([next.s().unsaved, f.kept()]).toEqual([[], []]);
   });
 
   it('is brought back though a shared device was changed elsewhere later', async () => {
