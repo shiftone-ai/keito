@@ -29,7 +29,7 @@ describe('independent edit sessions', () => {
       expect(box.kept.get('good')?.doc.meta.title).toBe('Migrated');
       expect(session.useStore.getState().ready).toBe(true);
       expect(session.useStore.getState().saving).toBe('saved');
-      expect(session.currentBoard().id).toBe('aaa');
+      expect(session.useStore.getState().doc.id).toBe('aaa');
     } finally {
       session.dispose();
     }
@@ -342,10 +342,10 @@ describe('independent edit sessions', () => {
     const booting = session.boot(backend);
     await vi.advanceTimersByTimeAsync(10);
     session.dispose();
-    const doc = structuredClone(session.currentBoard());
+    const doc = structuredClone(session.useStore.getState().doc);
     await vi.advanceTimersByTimeAsync(200);
     await booting;
-    expect(session.currentBoard()).toEqual(doc);
+    expect(session.useStore.getState().doc).toEqual(doc);
     expect(session.useStore.getState().ready).toBe(false);
     expect(box.kept.get('aaa')?.serial).toBe(1);
   });
@@ -363,13 +363,13 @@ describe('independent edit sessions', () => {
     session.useStore.getState().mutate((d) => ({ ...d, meta: { ...d.meta, title: 'Sent before close' } }));
     await vi.advanceTimersByTimeAsync(501);
     session.dispose();
-    const doc = structuredClone(session.currentBoard());
+    const doc = structuredClone(session.useStore.getState().doc);
     box.notify({ id: 'aaa', serial: 5 });
     await vi.advanceTimersByTimeAsync(180_000);
     // A write already sent can finish, but cannot restart work or alter the closed editor.
     expect(box.kept.get('aaa')?.doc.meta.title).toBe('Sent before close');
     expect(box.kept.get('aaa')?.serial).toBe(2);
-    expect(session.currentBoard()).toEqual(doc);
+    expect(session.useStore.getState().doc).toEqual(doc);
   });
 
   it('finishes the project push under way before switching boards', async () => {

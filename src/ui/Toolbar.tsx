@@ -7,7 +7,7 @@ import { allIds, freshId } from '../model/ids';
 import { COMMON, type CreateKind, PRESETS, type Preset, SOFTWARE, makeDevice, makeLegend } from '../model/presets';
 import { kindOf } from '../model/kinds';
 import type { DeviceNode, Node, Pt, UserPreset } from '../model/types';
-import { type Tool, useStore, useTakes } from '../model/store';
+import { type Tool, shownDoc, useStore, useTakes } from '../model/store';
 import { ask, getSetting, setSetting } from '../platform/io';
 import { ICON, ico, shapeIcon } from './icons';
 import { lookingOnly } from '../collab/role';
@@ -58,8 +58,8 @@ function addDevice(p: Preset | UserPreset, at?: Pt) {
   let x = snap(c.x - size.w / 2);
   const y = snap(c.y - size.h / 2);
   // Without a spot given: step sideways until the spot is free so repeated adds don't stack.
-  if (!at) while (s.doc.nodes.some((n) => Math.abs(n.x - x) < 20 && Math.abs(n.y - y) < 20)) x += 220;
-  const d = deviceOf(p, x, y, allIds(s.doc));
+  if (!at) while (shownDoc(s).nodes.some((n) => Math.abs(n.x - x) < 20 && Math.abs(n.y - y) < 20)) x += 220;
+  const d = deviceOf(p, x, y, allIds(shownDoc(s)));
   s.mutate((doc) => ({ ...doc, nodes: [...doc.nodes, d] }));
   s.select([d.id]);
   s.setTool('select');
@@ -68,7 +68,7 @@ function addDevice(p: Preset | UserPreset, at?: Pt) {
 function addLegend(at?: Pt) {
   const s = useStore.getState();
   const c = at ?? viewCenter();
-  const n = makeLegend(allIds(s.doc), snap(c.x - 100), snap(c.y - 40));
+  const n = makeLegend(allIds(shownDoc(s)), snap(c.x - 100), snap(c.y - 40));
   s.mutate((doc) => ({ ...doc, nodes: [...doc.nodes, n] }));
   s.select([n.id]);
 }
@@ -85,7 +85,7 @@ function pickImages() {
 const MINE = 'マイプリセット';
 
 function Library() {
-  const kind = kindOf(useStore((s) => s.doc));
+  const kind = kindOf(useStore(shownDoc));
   // A software board takes pieces of software, all shown; a system board its gear, the common ones first.
   const software = kind.library?.set === 'software';
   const source = software ? SOFTWARE : PRESETS;
@@ -207,7 +207,7 @@ function Library() {
 export function Toolbar() {
   const tool = useStore((s) => s.tool);
   const library = useStore((s) => s.docks.library);
-  const kind = kindOf(useStore((s) => s.doc));
+  const kind = kindOf(useStore(shownDoc));
   const takes = useTakes();
   const looking = useStore(lookingOnly);
   const st = useStore.getState;

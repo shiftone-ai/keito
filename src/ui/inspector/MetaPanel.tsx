@@ -1,6 +1,6 @@
 import { LABEL_SIZE, LABEL_SIZES } from '../../model/labels';
 import { type BoardKind, KINDS, KIND_ORDER, kindOf } from '../../model/kinds';
-import { useStore, useTakes } from '../../model/store';
+import { shownDoc, useStore, useTakes } from '../../model/store';
 import { shortcuts } from '../../platform/io';
 import { type Doc, type DocMeta, type Node } from '../../model/types';
 import { useShallow } from 'zustand/react/shallow';
@@ -50,7 +50,7 @@ function ProjectField({ value }: { value: string }) {
 
 /** Pictures laid under the drawing (floor plans): they cannot be clicked, so they are managed here. */
 export function Underlays() {
-  const list = useStore(useShallow((s) => s.doc.nodes.filter((n): n is Extract<Node, { type: 'image' }> => n.type === 'image' && !!n.under)));
+  const list = useStore(useShallow((s) => shownDoc(s).nodes.filter((n): n is Extract<Node, { type: 'image' }> => n.type === 'image' && !!n.under)));
   const patch = (id: string, p: Partial<Node>, record = false) => useStore.getState().updateNode(id, p, record);
   const step = useFieldBurst();
   if (!list.length) return null;
@@ -81,17 +81,17 @@ export function Underlays() {
 }
 
 export function MetaPanel() {
-  const meta = useStore((s) => s.doc.meta);
+  const meta = useStore((s) => shownDoc(s).meta);
   const viewing = useStore((s) => !!s.viewing);
   const boardId = useStore((s) => s.doc.id);
-  const kind = useStore((s) => kindOf(s.doc));
-  const powerTags = useStore((s) => s.doc.powerTags !== false);
-  const idLabels = useStore((s) => s.doc.cableIdLabels !== false);
-  const lenLabels = useStore((s) => s.doc.lengthLabels !== false);
-  const stackLabels = useStore((s) => s.doc.stackedLabels === true);
-  const protocolLabels = useStore((s) => s.doc.protocolLabels !== false);
-  const hops = useStore((s) => s.doc.hops === true);
-  const labelSize = useStore((s) => s.doc.labelSize ?? LABEL_SIZE);
+  const kind = useStore((s) => kindOf(shownDoc(s)));
+  const powerTags = useStore((s) => shownDoc(s).powerTags !== false);
+  const idLabels = useStore((s) => shownDoc(s).cableIdLabels !== false);
+  const lenLabels = useStore((s) => shownDoc(s).lengthLabels !== false);
+  const stackLabels = useStore((s) => shownDoc(s).stackedLabels === true);
+  const protocolLabels = useStore((s) => shownDoc(s).protocolLabels !== false);
+  const hops = useStore((s) => shownDoc(s).hops === true);
+  const labelSize = useStore((s) => shownDoc(s).labelSize ?? LABEL_SIZE);
   const takes = useTakes();
   // A board-wide choice applies to every line: per-line exceptions for it are cleared.
   const boardLabel = (change: Partial<Doc>, clear: 'showLength' | 'stacked' | 'showProtocol') =>

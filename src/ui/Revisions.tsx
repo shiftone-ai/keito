@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { type Diff, describe, diff, labelOf } from '../model/history';
-import { currentBoard, loadState, useStore } from '../model/store';
+import { loadState, useStore } from '../model/store';
 import type { Doc, Revision } from '../model/types';
 import { composing } from './keys';
 import { ask, copyText } from '../platform/io';
@@ -29,7 +29,7 @@ const SHOWN = 12;
 export function Revisions() {
   const doc = useStore((s) => s.doc);
   const viewing = useStore((s) => s.viewing);
-  const list = viewing ? viewing.all : (doc.revisions ?? []);
+  const list = doc.revisions ?? [];
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
   const [more, setMore] = useState(false);
   const [comparing, setComparing] = useState<Revision | null>(null);
@@ -155,7 +155,7 @@ function Compare({ entry, onClose }: { entry: Revision; onClose: () => void }) {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [onClose]);
-  const now = currentBoard();
+  const now = useStore((s) => s.doc);
   const d: Diff | null = useMemo(() => (then ? diff(then, now) : null), [then, now]);
   const [copied, setCopied] = useState(false);
   return (

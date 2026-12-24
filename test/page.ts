@@ -38,6 +38,7 @@ export function stubPage({ realTimers = false } = {}): { listeners: Record<strin
 export function versionedDisk(boards: Doc[]) {
   const kept = new Map<string, { doc: Doc; serial: number }>(boards.map((d) => [d.id, { doc: d, serial: 1 }]));
   const known = new Map<string, number>();
+  const states = new Map<string, Doc>();
   const watchers = new Set<(news: BoardNews) => void>();
   const box = { kept, delay: 0, saveDelay: 0, notify: (news: BoardNews) => watchers.forEach((hear) => hear(news)) };
   const backend: Backend = {
@@ -70,9 +71,12 @@ export function versionedDisk(boards: Doc[]) {
     trash: async () => [],
     restore: async () => '',
     putAsset: async (_, d) => d,
-    saveRevision: async () => { if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay)); },
-    loadRevision: async () => null,
-    removeRevision: async () => {},
+    saveRevision: async (id, revision, doc) => {
+      if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
+      states.set(`${id}/${revision}`, doc);
+    },
+    loadRevision: async (id, revision) => structuredClone(states.get(`${id}/${revision}`) ?? null),
+    removeRevision: async (id, revision) => void states.delete(`${id}/${revision}`),
     loadPresets: async () => [],
     savePresets: async () => {},
   };

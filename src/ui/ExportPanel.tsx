@@ -6,7 +6,7 @@ import { toYaml } from '../model/dsl';
 import { saveBoardFile } from './TopBar';
 import { sheetTables } from '../export/sheets';
 import { subset } from '../model/geometry';
-import { loadBoards, useStore } from '../model/store';
+import { loadBoards, shownDoc, useStore } from '../model/store';
 import { withoutComments } from '../model/comments';
 import type { Doc } from '../model/types';
 import { labelOf } from '../model/history';
@@ -37,7 +37,7 @@ const LIST_ORDER: ListKey[] = ['equipment', 'cables', 'summary', 'power', 'netwo
 const PAGE_PX: Record<Paper, number> = { A4: (297 / 25.4) * 96, A3: (420 / 25.4) * 96 };
 
 export function ExportPanel() {
-  const board = useStore((s) => s.doc);
+  const board = useStore(shownDoc);
   // Exports must stand alone, so pictures kept in the board's folder are pulled back in first.
   const [inlined, setInlined] = useState<{ from: Doc; doc: Doc } | null>(null);
   useEffect(() => {

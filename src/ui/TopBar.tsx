@@ -3,7 +3,7 @@ import { fromYaml } from '../model/dsl';
 import { lookingNote, projectLookingOnly } from '../collab/role';
 import { SHARED_SO_FAR } from '../collab/scope';
 import { randomId } from '../model/ids';
-import { type CollabState, type State, duplicateBoard, emptyDoc, saveNow, useStore, useTakes } from '../model/store';
+import { type CollabState, type State, duplicateBoard, emptyDoc, saveNow, shownDoc, useStore, useTakes } from '../model/store';
 import { tidy } from '../model/tidy';
 import { kindOf } from '../model/kinds';
 import { openComments } from '../model/comments';
@@ -16,7 +16,7 @@ import { startUpdate, useUpdate } from '../platform/update';
 
 /** Export the board as one self-contained file, pictures included. */
 export async function saveBoardFile(): Promise<void> {
-  const doc = await inlineImages(useStore.getState().doc);
+  const doc = await inlineImages(shownDoc(useStore.getState()));
   await saveFile(`${safeName(doc.meta.title)}.keito.json`, JSON.stringify(doc, null, 2), 'application/json');
 }
 
@@ -124,8 +124,8 @@ export function TopBar() {
   const doc = useStore((s) => s.doc);
   const docks = useStore((s) => s.docks);
   // A shared board takes back this page's own edits (see CollabState), not earlier states of the board.
-  const canUndo = useStore((s) => (s.collab ? s.collab.undo : s.past.length > 0));
-  const canRedo = useStore((s) => (s.collab ? s.collab.redo : s.future.length > 0));
+  const canUndo = useStore((s) => (s.collab ? s.collab.undo : !s.viewing && s.past.length > 0));
+  const canRedo = useStore((s) => (s.collab ? s.collab.redo : !s.viewing && s.future.length > 0));
   const saving = useStore((s) => s.saving);
   const collab = useStore((s) => s.collab);
   const takes = useTakes();
@@ -134,8 +134,8 @@ export function TopBar() {
   const viewing = useStore((s) => !!s.viewing);
   const projectLooking = useStore(projectLookingOnly);
   const lookingWhy = useStore(lookingNote);
-  const kind = useStore((s) => kindOf(s.doc));
-  const comments = useStore((s) => openComments(s.doc).length);
+  const kind = useStore((s) => kindOf(shownDoc(s)));
+  const comments = useStore((s) => openComments(shownDoc(s)).length);
   const st = useStore.getState;
 
 

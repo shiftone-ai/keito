@@ -3,7 +3,7 @@ import { deviceRows, legendRows } from '../../model/legend';
 import { deviceTint } from '../../model/signals';
 import { readImageFile } from '../../platform/storage';
 import { tell } from '../../platform/io';
-import { storeImage, useStore, useTakes } from '../../model/store';
+import { storeImage, shownDoc, useStore, useTakes } from '../../model/store';
 import { type Node, type ShapeKind, type StickyNode } from '../../model/types';
 import { FILLS, FillPreview, SHAPES, sizesFor } from '../icons';
 import { useBurst } from '../burst';
@@ -50,7 +50,7 @@ export function NodePanel({ n }: { n: Node }) {
     );
   }
   if (n.type === 'legend') {
-    const doc = useStore.getState().doc;
+    const doc = shownDoc(useStore.getState());
     const rows = legendRows(doc, n);
     const devices = deviceRows(doc, n);
     // Lines are keyed by their colour, devices by deviceKey(): both in the same names and hidden lists.
@@ -103,7 +103,7 @@ export function NodePanel({ n }: { n: Node }) {
     );
   }
   if (n.type === 'junction') {
-    const lines = useStore.getState().doc.edges.filter((e) => e.from.node === n.id || e.to.node === n.id).length;
+    const lines = shownDoc(useStore.getState()).edges.filter((e) => e.from.node === n.id || e.to.node === n.id).length;
     return (
       <>
         <Head title="分岐点" id={n.id} />
@@ -235,7 +235,7 @@ export function NodePanel({ n }: { n: Node }) {
 
 /** Which sequence item a comment is pinned to, if any: set by where the sticky is put. */
 function PinNote({ n }: { n: StickyNode }) {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const pin = pinLabel(doc, n);
   if (!pin) return <p className="hint">シーケンス図の矢印やノートの上に置くと、その処理へのコメントになり、書き換えても付いていきます。</p>;
   return <p className={`pin-note${pin.lost ? ' lost' : ''}`}>{pin.lost ? '対象の処理がシーケンス図から消えました。別の処理の上に置き直すと付け直せます。' : `対象: ${pin.text}`}</p>;

@@ -73,8 +73,8 @@ export function localEdits(host: EditsHost): LocalEdits {
         return doc ? { doc: { ...doc, revisions: s.doc.revisions }, past: [...s.past, s.doc], future: s.future.slice(1), selection: stillIn(doc, s.selection), editing: null } : s;
       }),
     keepSteps(was) {
-      // The steps of an older state on screen are not the board's.
-      if (!was.viewing) kept.set(was.doc.id, { past: was.past, future: was.future, view: was.view, print: fingerprint(was.doc) });
+      // Where an older state was looked at is not where the board was.
+      kept.set(was.doc.id, { past: was.past, future: was.future, view: was.viewing?.view ?? was.view, print: fingerprint(was.doc) });
     },
     takeUp(doc) {
       const back = kept.get(doc.id);

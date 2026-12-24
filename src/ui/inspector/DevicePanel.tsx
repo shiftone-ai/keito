@@ -4,21 +4,21 @@ import { colourKey, ipIssues, quantityOf, unitsOf } from '../../model/lists';
 import { freshId, portIds } from '../../model/ids';
 import { kindOf } from '../../model/kinds';
 import { linkClick } from '../../platform/io';
-import { say, useStore, useTakes } from '../../model/store';
+import { say, shownDoc, useStore, useTakes } from '../../model/store';
 import { type DeviceNode, type Edge, type Port } from '../../model/types';
 import { RunsOn, SharedSection } from '../Shared';
 import { Field, Section, Head, SUPPLY_CATEGORY, CategoryField, Colors, SignalSelect, SignalHowTo, PortName, num } from './fields';
 
 export function DevicePanel({ n }: { n: DeviceNode }) {
   // On a software board a device is a piece of software: its fields are those of software.
-  const soft = useStore((s) => kindOf(s.doc).id === 'software');
+  const soft = useStore((s) => kindOf(shownDoc(s)).id === 'software');
   const st = useStore.getState;
   const patch = (p: Partial<DeviceNode>, record = false) => st().updateNode(n.id, p, record);
   const link = safeUrl(n.url);
-  const saved = useStore((s) => s.presets.some((p) => p.name === n.text && p.maker === n.maker && p.model === n.model && !!p.software === (kindOf(s.doc).id === 'software')));
+  const saved = useStore((s) => s.presets.some((p) => p.name === n.text && p.maker === n.maker && p.model === n.model && !!p.software === (kindOf(shownDoc(s)).id === 'software')));
   // The ports as the board has them now, not as last drawn: on a shared board, a port someone else
   // took off since would otherwise be put back.
-  const portsNow = (): Port[] => (st().doc.nodes.find((x) => x.id === n.id) as DeviceNode | undefined)?.ports ?? [];
+  const portsNow = (): Port[] => (shownDoc(st()).nodes.find((x) => x.id === n.id) as DeviceNode | undefined)?.ports ?? [];
   const setPort = (id: string, p: Partial<Port>, record: boolean) => patch({ ports: portsNow().map((x) => (x.id === id ? { ...x, ...p } : x)) }, record);
   const addPort = (side: Port['side']) => {
     const ports = portsNow();
@@ -27,11 +27,11 @@ export function DevicePanel({ n }: { n: DeviceNode }) {
     const names = new Set(ports.map((p) => p.name));
     let name = base;
     for (let i = 2; names.has(name); i++) name = `${base} ${i}`;
-    patch({ ports: [...ports, { id: freshId(portIds(st().doc, { ...n, ports }), 'p'), name, side, signal: soft ? 'data' : 'video' }] }, true);
+    patch({ ports: [...ports, { id: freshId(portIds(shownDoc(st()), { ...n, ports }), 'p'), name, side, signal: soft ? 'data' : 'video' }] }, true);
   };
   const removePort = (id: string) => {
     const on = (e: Edge) => (e.from.node === n.id && e.from.port === id) || (e.to.node === n.id && e.to.port === id);
-    const along = st().doc.edges.filter(on).length;
+    const along = shownDoc(st()).edges.filter(on).length;
     st().mutate((d) => ({
       ...d,
       nodes: d.nodes.map((x) => (x.id === n.id && x.type === 'device' ? { ...x, ports: x.ports.filter((p) => p.id !== id) } : x)),
@@ -49,12 +49,12 @@ export function DevicePanel({ n }: { n: DeviceNode }) {
   const [manyAsked, setMany] = useState(false);
   const many = !soft && (manyAsked || n.qty != null || quantityOf(n.text).count > 1);
   const networked = asked || !!n.ip || !!n.host || n.ports.some((p) => p.signal === 'lan');
-  const group = useStore((s) => colourKey(s.doc).get(n.color ?? 'gray') ?? '');
-  const ipIssue = useStore((s) => ipIssues(s.doc).get(n.id));
+  const group = useStore((s) => colourKey(shownDoc(s)).get(n.color ?? 'gray') ?? '');
+  const ipIssue = useStore((s) => ipIssues(shownDoc(s)).get(n.id));
   // The first other device holding the same address, by name, so the clash can be found.
   const clash = useStore((s) => {
     const ip = n.ip?.trim().replace(/\/\d+$/, '').toLowerCase();
-    const other = ip && s.doc.nodes.find((x) => x.id !== n.id && x.type === 'device' && x.ip?.trim().replace(/\/\d+$/, '').toLowerCase() === ip);
+    const other = ip && shownDoc(s).nodes.find((x) => x.id !== n.id && x.type === 'device' && x.ip?.trim().replace(/\/\d+$/, '').toLowerCase() === ip);
     return other ? other.text.split('\n')[0] : '';
   });
   const move = (id: string, dir: -1 | 1) => {

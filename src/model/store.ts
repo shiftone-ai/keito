@@ -12,7 +12,7 @@ import { refusalText } from '../collab/refusals';
 import { type Recovery, sharedTarget } from '../collab/target';
 import { localEdits } from './edits';
 import { fitLegends } from './legend';
-import { drawingOf, entryFor, fingerprint, sameBoard, thin } from './history';
+import { drawingOf, entryFor, fingerprint, sameBoard, stillIn, thin } from './history';
 import { localSaving } from './saving';
 import type { StoreAction, Target } from './target';
 import type { TextAt, TextSession } from './target';
@@ -29,7 +29,7 @@ import { allIds, freshId, prefixOf, randomId } from './ids';
 import { makeNode } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
-import { type Entry, type ShareNode, catalog, newKey, pull, stamp, takeFrom } from './shared';
+import { type Entry, type ShareNode, catalog, newKey, pull, stamp, takeFrom, withSharedNow } from './shared';
 import { type Doc, type Edge, type Node, type Rect, type Revision, type UserPreset, emptyMeta } from './types';
 import type { Pt } from './types';
 
@@ -119,6 +119,7 @@ export interface OperationEvent extends EditOperation {
 }
 
 export interface State {
+  /** The open board as it is now, also while an older state of it is on screen (what the screen shows: shownDoc). */
   doc: Doc;
   past: Doc[];
   future: Doc[];
@@ -142,8 +143,8 @@ export interface State {
    * again only when the user says.
    */
   saving: 'saved' | 'saving' | 'error' | 'conflict' | 'gone';
-  /** Set while an old revision is on screen in place of the live board (which is not touched). */
-  viewing: { entry: Revision; all: Revision[] } | null;
+  /** An older state of the board on screen in its place, only to be looked at, and where the board itself was looked at before. */
+  viewing: { entry: Revision; doc: Doc; view: View } | null;
   /** Why the last write failed, while `saving` is 'error'. */
   saveError: string | null;
   /** A short word on what was just done (what a delete took with it …), shown for a moment. */
@@ -266,8 +267,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   }
 
   let backend: Backend | null = null;
-  /** The live board, set aside while an old revision is on screen. */
-  let live: Doc | null = null;
+  /** The latest request to put an older state on screen, or to go back to the board: a state read for an earlier one is not shown. */
+  let viewRequest = 0;
   let operation: EditOperation | null = null;
   const operations = new Set<(event: OperationEvent) => void>();
 
@@ -360,11 +361,14 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         set({ selection: [], editing: null });
         if (along && !get().viewing) say(`つながっていた線 ${along} 本も一緒に消しました（⌘Z で戻せます）`);
       },
+      // The steps are the board's, not the older state's on screen.
       undo: () => {
+        if (get().viewing) return;
         commitOperation();
         target.edits.undo();
       },
       redo: () => {
+        if (get().viewing) return;
         commitOperation();
         target.edits.redo();
       },
@@ -382,7 +386,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       setDock: (dock, on) => set((s) => ({ docks: { ...s.docks, [dock]: on ?? !s.docks[dock] } })),
       fit: () => {
         const el = document.getElementById('canvas');
-        const box = docBounds(get().doc);
+        const box = docBounds(shownDoc(get()));
         if (!el || !box) return set({ view: { x: 0, y: 0, k: 1 } });
         const { width, height } = el.getBoundingClientRect();
         const k = Math.min(1.25, (width - 120) / Math.max(1, box.w), (height - 120) / Math.max(1, box.h));
@@ -402,6 +406,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         loading = request;
         try {
           if (!(await leave()) || !current() || loading !== request) return;
+          const left = get().doc;
           // A file opened from elsewhere may carry its pictures inline; give them a home in the board's folder.
           // History belongs to the board it was recorded on; a copy or an opened file starts without one.
           // An opened file may be of an older form: it is read the way a stored board is.
@@ -414,6 +419,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           request.id = id;
           const next = await externalize(readBoard({ ...doc, id, revisions: undefined }) ?? { ...doc, id, revisions: undefined }, b);
           if (!current() || loading !== request) return;
+          // Edited while the new one was made ready: that goes out first.
+          if (target.local && get().doc !== left && (!(await leave()) || !current() || loading !== request)) return;
           show(next);
           await save.persist(next);
         } finally {
@@ -421,7 +428,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         }
       }),
       nameState: (name) => void inStore((b, current) => naming(current, async () => {
-        if (get().viewing || !name.trim()) return;
+        if (!name.trim()) return;
         const doc = get().doc;
         const last = doc.revisions?.at(-1);
         // The state already in the history (nothing changed since): it just takes the name.
@@ -429,45 +436,45 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         await snapshot(b, doc, { name: name.trim() });
       })),
       renameRevision: (id, name) => void inStore((b, current) => naming(current, async () => {
-        const board = (live ?? get().doc).id;
-        await setRevisions(b, board, (list) => list.map((r) => (r.id === id ? { ...r, name: name.trim() || undefined } : r)));
+        await setRevisions(b, get().doc.id, (list) => list.map((r) => (r.id === id ? { ...r, name: name.trim() || undefined } : r)));
       })),
       viewRevision: (id) => void inStore(async (b, current) => {
+        const request = ++viewRequest;
+        const superseded = () => !current() || request !== viewRequest;
         // The board as it is goes into the history before an older state takes its place on screen.
         if (!get().viewing && !(await leave())) return;
-        if (!current()) return;
-        const base = live ?? get().doc;
+        if (superseded()) return;
+        const base = get().doc;
         const all = base.revisions ?? [];
         const i = all.findIndex((r) => r.id === id);
         const snap = i < 0 ? null : await b.loadRevision(base.id, id).catch(() => null);
-        if (!current()) return;
+        if (superseded()) return;
         // A state whose drawing is gone (an entry from an older copy of the board) says so plainly.
         if (!snap) return void tell('この時点の図が見つかりませんでした（図のファイルが残っていません）。');
-        live = base;
         // On screen the old drawing carries the history up to its own entry, as its sheet would have.
-        set({ doc: { ...snap, id: base.id, revisions: all.slice(0, i + 1) }, viewing: { entry: all[i], all }, past: [], future: [], selection: [], editing: null });
+        set((s) => ({ viewing: { entry: all[i], doc: { ...snap, id: base.id, revisions: all.slice(0, i + 1) }, view: s.viewing?.view ?? s.view }, selection: [], editing: null }));
         frame(get().fit);
       }),
       exitRevision: () => {
-        if (!live) return;
-        const doc = live;
-        live = null;
-        set({ doc, viewing: null, past: [], future: [], selection: [], editing: null });
+        viewRequest++;
+        if (!get().viewing) return;
+        set({ viewing: null, selection: [], editing: null });
         frame(get().fit);
       },
       restoreRevision: () => void inStore(async (b, current) => {
-        const { viewing, doc } = get();
-        if (!viewing || !live) return;
-        const before = live;
+        const { viewing } = get();
+        if (!viewing) return;
         // What is replaced goes into the history first, so going back is never a loss.
-        const kept = await snapshot(b, before, { source: 'restore', summary: `${viewing.entry.name ?? 'この時点'}に戻す前` });
-        if (!current()) return;
-        live = null;
-        // The state gone back to is already in the history: it is the base for what comes next.
+        await snapshot(b, get().doc, { source: 'restore', summary: `${viewing.entry.name ?? 'この時点'}に戻す前` });
+        // The user went back to the board, or on to another state, meanwhile.
+        if (!current() || get().viewing !== viewing) return;
+        const { doc: before, others } = get();
+        const doc = withSharedNow(viewing.doc, before, others);
+        // The state gone back to is already in the history, unless shared devices are newer now: it is the base for what comes next.
         snapBase = doc;
-        baseKept = true;
-        // The old drawing becomes the live board (and is saved); undo brings back what it replaced.
-        set({ doc: { ...doc, revisions: kept ?? before.revisions }, viewing: null, past: [before], future: [], selection: [], editing: null });
+        baseKept = doc === viewing.doc;
+        // The old drawing becomes the board (and is saved); undo brings back what it replaced.
+        sharing(() => set({ doc: { ...doc, revisions: before.revisions }, viewing: null, past: [before], future: [], selection: [], editing: null }));
       }),
       deleteRevision: (id) => void inStore(async (b) => {
         if (get().viewing) return;
@@ -562,8 +569,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           if (!current() || !fresh) return;
           save.setStored(fresh);
           const shown = fitLegends(fresh);
-          // This page's version stays one undo away, should it be wanted after all.
-          adopt(shown, () => set({ doc: shown, past: [mine], future: [], selection: get().selection.filter((id) => fresh.nodes.some((n) => n.id === id) || fresh.edges.some((e) => e.id === id)), saving: 'saved' }));
+          // This page's version (edits made during the read included) stays one undo away, should it be wanted after all.
+          adopt(shown, () => set({ doc: shown, past: [get().doc], future: [], selection: selectedOn(shown), saving: 'saved' }));
         }),
       linkTo: (nodeId, to) =>
         target.devices ? target.devices.link(nodeId, { board: to.board, node: to.node.id }) : void inStore(async (b) => {
@@ -600,7 +607,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     };
   });
 
-  const save = localSaving({ get: useStore.getState, set, board: () => currentBoard(), backend: () => backend, active, scope, say, beforeFlush, beforeLeave });
+  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave });
   const edits = localEdits({ get: useStore.getState, set, checkpoint });
 
   /** The target of a board in this machine's store (see show): the boards folder, or this browser. */
@@ -723,7 +730,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    * board is open, where `run` says nothing: a name given by hand is never lost unsaid.
    */
   async function naming(current: () => boolean, write: () => Promise<void>): Promise<void> {
-    const title = currentBoard().meta.title || '無題のボード';
+    const title = useStore.getState().doc.meta.title || '無題のボード';
     try {
       await write();
     } catch (e) {
@@ -752,7 +759,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    */
   async function snapshot(b: Backend, doc: Doc, extra: Partial<Revision> = {}, previous: Doc | null = snapBase): Promise<Revision[] | null> {
     // A state the history already ends with is not kept twice (unless it is being given a name).
-    const current = live?.id === doc.id ? live : useStore.getState().doc;
+    const current = useStore.getState().doc;
     if (!extra.name && current.id === doc.id && current.revisions?.at(-1)?.hash === fingerprint(doc)) {
       snapBase = doc;
       return current.revisions ?? null;
@@ -774,8 +781,14 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       await b.removeRevision(doc.id, id).catch(() => {});
     }
     if (!active()) return null;
-    if (doc.id === (live ?? useStore.getState().doc).id) snapBase = doc;
+    if (doc.id === useStore.getState().doc.id) snapBase = doc;
     return kept;
+  }
+
+  /** What stays selected once `next` is the board: what it has, or all of it while an older state is on screen. */
+  function selectedOn(next: Doc): string[] {
+    const { selection, viewing } = useStore.getState();
+    return stillIn(viewing?.doc ?? next, selection);
   }
 
   /** Put a board written elsewhere on screen as the new base of the history, without counting it an edit. */
@@ -796,8 +809,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     clearTimeout(settleTimer);
     // Only a board that changed since it was opened (or last kept) has anything to keep.
     const changed = () => {
-      const { doc, viewing, ready, saving } = useStore.getState();
-      return ready && !viewing && saving !== 'conflict' && !!snapBase && snapBase.id === doc.id && fingerprint(doc) !== fingerprint(snapBase);
+      const { doc, ready, saving } = useStore.getState();
+      return ready && saving !== 'conflict' && !!snapBase && snapBase.id === doc.id && fingerprint(doc) !== fingerprint(snapBase);
     };
     if (!changed()) return;
     await keepBase(b);
@@ -842,12 +855,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** One state from the open board's history, as it was. */
   async function loadState(id: string): Promise<Doc | null> {
-    const board = live ?? useStore.getState().doc;
-    return backend ? backend.loadRevision(board.id, id) : null;
+    return backend ? backend.loadRevision(useStore.getState().doc.id, id) : null;
   }
-
-  /** The open board as it is now (not an older state shown in its place). */
-  const currentBoard = (): Doc => live ?? useStore.getState().doc;
 
   /**
    * Update a board's list of revisions once the files are written. The writes take a moment, and
@@ -856,10 +865,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    */
   async function setRevisions(b: Backend, board: string, change: (list: Revision[]) => Revision[]): Promise<void> {
     const onScreen = (): boolean => {
-      const s = useStore.getState();
-      if (s.doc.id === board && !s.viewing) s.setDoc({ ...s.doc, revisions: change(s.doc.revisions ?? []) }, false);
-      else if (live?.id === board) live = { ...live, revisions: change(live.revisions ?? []) };
-      else return false;
+      const { doc } = useStore.getState();
+      if (doc.id !== board) return false;
+      target.edits.edit({ ...doc, revisions: change(doc.revisions ?? []) }, false);
       return true;
     };
     if (onScreen()) return;
@@ -894,7 +902,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     pushTimer = undefined;
     clearTimeout(projectTimer);
     save.reset(doc);
-    live = null;
+    viewRequest++;
     snapBase = shown;
     baseKept = false;
     keeping = null;
@@ -1046,7 +1054,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    * view moves to centre them, at the same zoom. Already in view, nothing moves.
    */
   function reveal(ids: string[]): void {
-    const { doc, view } = useStore.getState();
+    const { view } = useStore.getState();
+    const doc = shownDoc(useStore.getState());
     const want = new Set(ids);
     for (const e of doc.edges) if (want.has(e.id)) want.add(e.from.node).add(e.to.node);
     const rects = doc.nodes.filter((n) => want.has(n.id)).map(nodeRect);
@@ -1063,7 +1072,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   }
 
   function centerOn(nodeId: string): void {
-    const { doc, view } = useStore.getState();
+    const { view } = useStore.getState();
+    const doc = shownDoc(useStore.getState());
     const n = doc.nodes.find((x) => x.id === nodeId);
     const el = document.getElementById('canvas');
     if (!n || !el) return;
@@ -1123,30 +1133,23 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     loading = request;
     const current = scope();
     const superseded = () => !current() || loading !== request;
-    let was = useStore.getState();
-    const stopFollowingEdits = useStore.subscribe(() => {
-      const now = useStore.getState();
-      if (!now.viewing && now.doc !== was.doc) was = now;
-    });
     try {
       for (;;) {
         const left = await leave();
         if (superseded()) return 'superseded';
         if (!left) return 'stayed';
-        const beforeLoad = currentBoard();
+        const beforeLoad = useStore.getState().doc;
         const doc = await loadWritten(b, id);
         if (superseded()) return 'superseded';
         if (!doc) return 'unreadable';
         // Not for a board of a shared project: it changes as others edit it, which would start the load over and over.
-        const changedWhileLoading = target.local && currentBoard() !== beforeLoad;
+        const changedWhileLoading = target.local && useStore.getState().doc !== beforeLoad;
         if (changedWhileLoading) continue;
-        const now = useStore.getState();
-        target.edits.keepSteps({ ...was, view: now.viewing ? was.view : now.view });
+        target.edits.keepSteps(useStore.getState());
         show(doc);
         return 'shown';
       }
     } finally {
-      stopFollowingEdits();
       if (loading === request) loading = undefined;
     }
   }
@@ -1165,7 +1168,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   if (options.page) {
     registerSignals(useStore.getState().doc.signals);
     subscribe((s, prev) => {
-      if (s.doc.signals !== prev.doc.signals) registerSignals(s.doc.signals);
+      const { signals } = shownDoc(s);
+      if (signals !== shownDoc(prev).signals) registerSignals(signals);
     });
   }
 
@@ -1187,7 +1191,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** History: the opened state is kept at the first edit, the edited one once editing pauses. */
   function keepHistory(s: State, prev: State): void {
-    if (!s.ready || s.viewing || adopting || s.doc === prev.doc || s.doc.id !== prev.doc.id || !backend) return;
+    if (!s.ready || adopting || s.doc === prev.doc || s.doc.id !== prev.doc.id || !backend) return;
     const b = backend;
     if (!baseKept) void quietly(() => keepBase(b));
     clearTimeout(settleTimer);
@@ -1223,7 +1227,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const b = backend;
     const current = scope();
     if (!b) return;
-    const doc = currentBoard();
+    const doc = useStore.getState().doc;
     const project = doc.meta.project?.trim();
     const ticket = ++projectRead;
     const others: Doc[] = [];
@@ -1235,7 +1239,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (d && (d.meta.project ?? '').trim() === project) others.push(d);
       }
     // Another board opened (or another read started) meanwhile: this one is out of date.
-    if (!current() || ticket !== projectRead || currentBoard().id !== doc.id) return;
+    if (!current() || ticket !== projectRead || useStore.getState().doc.id !== doc.id) return;
     set({ others });
     pullIn();
   }
@@ -1243,7 +1247,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   /** Take in what the other boards of the project have newer. The undo steps take it in too, so undoing never brings an old name back. */
   function pullIn(): void {
     const s = useStore.getState();
-    if (!s.ready || s.viewing || s.editing || s.saving === 'conflict') return;
+    if (!s.ready || s.editing || s.saving === 'conflict') return;
     const entries = catalog([s.doc, ...s.others]);
     const next = pull(s.doc, entries);
     if (next === s.doc) return;
@@ -1326,7 +1330,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function pushOut(): Promise<void> {
     const b = backend;
     const s = useStore.getState();
-    if (!b || s.viewing || !s.doc.meta.project?.trim()) return;
+    if (!b || !s.doc.meta.project?.trim()) return;
     const current = scope();
     const doc = s.doc;
     const mine = catalog([doc]);
@@ -1351,7 +1355,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** A shared thing edited here (by hand, undo, the text panel …) becomes the newest version of it. */
   function stampShared(s: State, prev: State): void {
-    if (!s.ready || s.viewing || adopting || sharingNow || s.doc === prev.doc || s.doc.id !== prev.doc.id) return;
+    if (!s.ready || adopting || sharingNow || s.doc === prev.doc || s.doc.id !== prev.doc.id) return;
     const next = stamp(prev.doc, s.doc, Date.now());
     if (next === s.doc) return;
     sharing(() => set({ doc: next }));
@@ -1361,7 +1365,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let projectTimer: number | undefined;
   /** The board moved to another project (or into one): its fellows are others now. */
   function followProject(s: State, prev: State): void {
-    if (s.doc.id !== prev.doc.id || s.viewing || (s.doc.meta.project ?? '') === (prev.doc.meta.project ?? '')) return;
+    if (s.doc.id !== prev.doc.id || (s.doc.meta.project ?? '') === (prev.doc.meta.project ?? '')) return;
     projectRead++;
     clearTimeout(projectTimer);
     projectTimer = window.setTimeout(() => void readProject(), 600);
@@ -1474,7 +1478,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function pickUp(b: Backend): Promise<void> {
     const current = scope();
     const s = useStore.getState();
-    if (!s.ready || s.viewing) return;
+    if (!s.ready) return;
     // Unsaved edits here (or text being typed) and a change on disk: the user decides which stays.
     if (s.editing || s.doc !== save.stored()) return void save.enterConflict('conflict');
     const fresh = await b.load(s.doc.id);
@@ -1491,8 +1495,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     adopt(shown, () => {
       // The history was made on the version just replaced: undoing into it would write that old
       // version back over what was saved elsewhere. It starts over from the version read in.
-      const keep = (id: string) => fresh.nodes.some((n) => n.id === id) || fresh.edges.some((e) => e.id === id);
-      set({ doc: shown, selection: s.selection.filter(keep), past: [], future: [] });
+      set({ doc: shown, selection: selectedOn(shown), past: [], future: [] });
     });
     pullIn();
   }
@@ -1501,10 +1504,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   onWindow('focus', () => {
     const s = useStore.getState();
     // Coming back with nothing unsaved: just look. A conflict is only claimed when something changed.
-    if (s.ready && !s.viewing && !s.editing && s.doc === save.stored()) target.local?.pickUp();
+    if (s.ready && !s.editing && s.doc === save.stored()) target.local?.pickUp();
     // Other boards may have changed too (another tab, browser storage has no events): new ones,
     // other titles or projects for the tabs, and the project's boards themselves.
-    if (s.ready && !s.viewing)
+    if (s.ready)
       void run(async (b, current) => {
         const boards = await b.list();
         if (!active()) return;
@@ -1529,7 +1532,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           set({ boards });
           if (!current()) return;
           // A board of this project changed (or joined it): what is shared may have changed with it.
-          const project = currentBoard().meta.project?.trim();
+          const project = useStore.getState().doc.meta.project?.trim();
           const info = boards.find((x) => x.id === news.id);
           if (project && (info?.project?.trim() === project || useStore.getState().others.some((d) => d.id === news.id))) void target.local?.readProject();
         }, () => {});
@@ -1555,7 +1558,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** Copy the selected nodes (and the lines between them); false when no node is selected. */
   function copySelection(): boolean {
-    const { doc, selection, collab } = useStore.getState();
+    const { selection, collab } = useStore.getState();
+    const doc = shownDoc(useStore.getState());
     const ids = new Set(selection);
     const nodes = doc.nodes.filter((n) => ids.has(n.id));
     if (!nodes.length) return false;
@@ -1676,7 +1680,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   /** Copy the whole board on screen into a new one of this machine, and open that; called off once the board is left for another. */
   async function duplicateBoard(): Promise<void> {
     const current = boardScope();
-    const { doc, collab, newBoard } = useStore.getState();
+    const { collab, newBoard } = useStore.getState();
+    const doc = shownDoc(useStore.getState());
     const whole = await inlineImages(doc);
     const carried = collab && (await carryPictures(whole.nodes, collab.pictures));
     if (!active()) return;
@@ -1772,12 +1777,15 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+
+/** The drawing on screen: an older state while one is opened from the history, else the board itself. */
+export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;
 
 /** What the board of a state takes (see Target.takes), without telling the user anything. */
 export const takesIn = (s: Pick<State, 'collab'>): ((what: EditKind) => boolean) => s.collab?.takes ?? takesAll;
