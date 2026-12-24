@@ -1,6 +1,8 @@
+import { pinComments } from './comments';
+import { allIds, freshId, prefixOf } from './ids';
 import { fitLegends } from './legend';
 import { DEVICE_FIELDS } from './shared';
-import type { Doc } from './types';
+import type { Doc, Edge, EdgeEnd, Node, StickyNode } from './types';
 
 type Fields = Record<string, unknown>;
 type Item = Fields & { id: string };
@@ -41,18 +43,76 @@ function items(base: Item[], mine: Item[], theirs: Item[]): Item[] {
   const kept = base.filter((x) => here.has(x.id)).map((x) => x.id);
   const reordered = !same(kept, mine.filter((x) => was.has(x.id)).map((x) => x.id));
   const [first, then] = reordered ? [here, there] : [there, here];
-  return [...new Set([...first.keys(), ...then.keys()])].flatMap(settled);
+  const order = [...first.keys()];
+  const placed = new Set(order);
+  const rest = [...then.keys()];
+  // What only the other side has goes before what it is before there, so that one put behind the rest stays behind it.
+  rest.forEach((id, i) => {
+    if (placed.has(id)) return;
+    const next = rest.slice(i + 1).find((x) => placed.has(x));
+    order.splice(next === undefined ? order.length : order.indexOf(next), 0, id);
+    placed.add(id);
+  });
+  return order.flatMap(settled);
+}
+
+/** `mine` with new ids for what was added to it under one that `theirs` has given to something else meanwhile: ids are numbered from what is on the board. */
+function apart(base: Doc, mine: Doc, theirs: Doc): Doc {
+  const taken = new Set([base, mine, theirs].flatMap((d) => [...allIds(d)]));
+  const added = (b: Item[], m: Item[], t: Item[]): Set<string> => {
+    const there = new Map(t.map((x) => [x.id, x]));
+    return new Set(m.filter((x) => there.has(x.id) && !same(x, there.get(x.id)) && !b.some((y) => y.id === x.id)).map((x) => x.id));
+  };
+  const asItems = (list: Node[] | Edge[]): Item[] => list as unknown as Item[];
+  const portsOf = (d: Doc, id: string): Item[] => d.nodes.flatMap((n) => (n.id === id && n.type === 'device' ? n.ports : [])) as unknown as Item[];
+  const ids = new Map([...added(asItems(base.nodes), asItems(mine.nodes), asItems(theirs.nodes))].map((id) => [id, freshId(taken, prefixOf(id))]));
+  const ports = new Map<string, string>();
+  for (const n of mine.nodes)
+    if (n.type === 'device' && !ids.has(n.id)) {
+      const names = new Set([base, mine, theirs].flatMap((d) => portsOf(d, n.id).map((p) => p.id)));
+      for (const id of added(portsOf(base, n.id), portsOf(mine, n.id), portsOf(theirs, n.id))) ports.set(`${n.id}/${id}`, freshId(names, prefixOf(id)));
+    }
+  const now = (id: string): string => ids.get(id) ?? id;
+  const end = (e: EdgeEnd): EdgeEnd => ({ ...e, node: now(e.node), ...(e.port && { port: ports.get(`${e.node}/${e.port}`) ?? e.port }) });
+  const nodes = mine.nodes.map((n): Node => {
+    if (n.type === 'device') return { ...n, id: now(n.id), ports: n.ports.map((p) => ({ ...p, id: ports.get(`${n.id}/${p.id}`) ?? p.id })) };
+    return n.type === 'sticky' && n.on ? { ...n, id: now(n.id), on: { ...n.on, seq: now(n.on.seq) } } : { ...n, id: now(n.id) };
+  });
+  // Two lines alike are two once what they lead to is told apart.
+  const ended = mine.edges.map((e): Edge => ({ ...e, from: end(e.from), to: end(e.to) }));
+  for (const id of added(asItems(base.edges), asItems(ended), asItems(theirs.edges))) ids.set(id, freshId(taken, prefixOf(id)));
+  if (!ids.size && !ports.size) return mine;
+  const edges = ended.map((e) => ({ ...e, id: now(e.id) }));
+  const listOrder = mine.listOrder && Object.fromEntries(Object.entries(mine.listOrder).map(([k, v]) => [k, v.map(now)]));
+  return { ...mine, nodes, edges, ...(listOrder && { listOrder }) };
+}
+
+/** `merged` with its comments on the messages they are about, each followed from the side its pin is of. */
+function pinned(mine: Doc, theirs: Doc, merged: Doc): Doc {
+  const isComment = (n: Node): n is StickyNode => n.type === 'sticky';
+  const here = new Map(mine.nodes.filter(isComment).map((n) => [n.id, n]));
+  const put = new Map<string, Node>();
+  for (const side of [mine, theirs]) {
+    const own = merged.nodes.filter(isComment).filter((n) => (here.has(n.id) && same(here.get(n.id)!.on, n.on)) === (side === mine));
+    const withOwn = (d: Doc): Doc => ({ ...merged, nodes: [...d.nodes.filter((n) => !isComment(n)), ...own] });
+    for (const n of pinComments(withOwn(side), withOwn(merged)).nodes) if (isComment(n)) put.set(n.id, n);
+  }
+  return { ...merged, nodes: merged.nodes.map((n) => put.get(n.id) ?? n) };
 }
 
 /**
- * What was changed here from `base` to `mine`, made to `theirs` instead: the same board as changed
- * elsewhere meanwhile. A line one of whose ends is gone is left out. The history is theirs.
+ * What was `changed` here from `base`, made to `theirs` instead: the same board as changed
+ * elsewhere meanwhile. A line one of whose ends (its device, or the port there) is gone is left
+ * out. The history is theirs.
  */
-export function mineOnto(base: Doc, mine: Doc, theirs: Doc): Doc {
+export function mineOnto(base: Doc, changed: Doc, theirs: Doc): Doc {
+  const mine = apart(base, changed, theirs);
   const part = (d: Doc, k: 'meta' | 'signalColors' | 'listOrder'): Fields => (d[k] ?? {}) as Fields;
   const merged = fields(base as unknown as Fields, mine as unknown as Fields, theirs as unknown as Fields) as unknown as Doc;
   const next: Doc = { ...merged, meta: fields(part(base, 'meta'), part(mine, 'meta'), part(theirs, 'meta')) as unknown as Doc['meta'], serial: theirs.serial, revisions: theirs.revisions };
   for (const k of ['signalColors', 'listOrder'] as const) if (next[k] && theirs[k]) Object.assign(next, { [k]: fields(part(base, k), part(mine, k), part(theirs, k)) });
-  const ids = new Set(next.nodes.map((n) => n.id));
-  return fitLegends({ ...next, edges: next.edges.filter((e) => ids.has(e.from.node) && ids.has(e.to.node)) });
+  const ids = allIds(next);
+  const had = new Set([base, mine, theirs].flatMap((d) => [...allIds(d)]));
+  const there = ({ node, port }: EdgeEnd): boolean => ids.has(node) && (!port || ids.has(`${node}/${port}`) || !had.has(`${node}/${port}`));
+  return fitLegends(pinned(mine, theirs, { ...next, edges: next.edges.filter((e) => there(e.from) && there(e.to)) }));
 }

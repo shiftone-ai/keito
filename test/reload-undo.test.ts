@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DeviceNode, Doc, Edge } from '../src/model/types';
+import { pinLabel } from '../src/model/comments';
+import type { DeviceNode, Doc, Edge, StickyNode } from '../src/model/types';
 import { at, board, device, editorWindows, pc, shared, wait } from './windows';
 
 const start = editorWindows();
@@ -74,6 +75,47 @@ describe('undoing after the version written elsewhere was read in', () => {
     const file = await undone(w);
     expect(pc(file)?.ports.map((p) => p.id)).toEqual(['p2', 'p1']);
     expect(file.edges.map((e) => e.id)).toEqual(['e1']);
+  });
+
+  it('has both of two devices added at once under one id, each with its own line', async () => {
+    const add = (text: string) => (d: Doc): Doc => ({ ...d, nodes: [...d.nodes, device('dev1', { text })], edges: [line('e1', { node: 'n1' }, 'dev1')] });
+    const w = await reloaded(await start(own()), (w) => w.s().mutate(add('mine')), add('theirs'));
+    const file = await undone(w);
+    expect(file.edges.map((e) => at(file, e.to.node)?.text).sort()).toEqual(['mine', 'theirs']);
+    expect(new Set(file.edges.map((e) => e.id)).size).toBe(2);
+  });
+
+  it('has both of two ports added to one device at once under one id, each with its own line', async () => {
+    const add = (name: string) => (d: Doc): Doc => ({ ...changed('n1', { ports: [{ ...port('p1'), name }] })(d), edges: [line(name, { node: 'n1', port: 'p1' }, 'n2')] });
+    const w = await reloaded(await start(own()), (w) => w.s().mutate(add('mine')), add('theirs'));
+    const file = await undone(w);
+    expect(file.edges.map((e) => [e.id, pc(file)?.ports.find((p) => p.id === e.from.port)?.name]).sort()).toEqual([['mine', 'mine'], ['theirs', 'theirs']]);
+  });
+
+  it('leaves out a line drawn there to a port deleted here', async () => {
+    const w = await reloaded(
+      await start(board('aaa', [device('n1', { ports: [port('p1')] }), device('n2')], '')),
+      (w) => w.s().updateNode('n1', { ports: [] }),
+      (d) => ({ ...d, edges: [line('e1', { node: 'n1', port: 'p1' }, 'n2')] }),
+    );
+    expect((await undone(w)).edges).toEqual([]);
+  });
+
+  it('has what was added behind the others here behind them', async () => {
+    const w = await reloaded(await start(own()), (w) => w.s().mutate((d) => ({ ...d, nodes: [device('back'), ...d.nodes, device('front')] })), (d) => ({ ...titled('elsewhere')(d), nodes: [...d.nodes, device('n3')] }));
+    expect((await undone(w)).nodes.map((n) => n.id)).toEqual(['back', 'n1', 'n2', 'n3', 'front']);
+  });
+
+  it('keeps a comment made there on its message, with one put before it here', async () => {
+    const sequence = (...messages: string[]) => ({ id: 's1', type: 'sequence' as const, x: 0, y: 0, w: 400, h: 300, text: ['participant A', 'participant B', ...messages.map((m) => `A->>B: ${m}`)].join('\n') });
+    const w = await reloaded(
+      await start(board('aaa', [sequence('one', 'two')], '')),
+      (w) => w.s().mutate((d) => ({ ...d, nodes: [sequence('zero', 'one', 'two')] })),
+      (d) => ({ ...d, nodes: [...d.nodes, { id: 'c1', type: 'sticky', x: 10, y: 10, w: 100, h: 60, text: '?', on: { seq: 's1', item: 0, sig: 'x', dx: 10, dy: 0 } }] as Doc['nodes'] }),
+    );
+    const file = await undone(w);
+    const comment = file.nodes.find((n) => n.id === 'c1') as StickyNode;
+    expect(pinLabel(file, comment)?.text).toContain('one');
   });
 
   it('brings back which device was put in front here', async () => {
