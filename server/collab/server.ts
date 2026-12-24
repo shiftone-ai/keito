@@ -128,7 +128,7 @@ export function collabServer(store: CollabStore, options: { port: number; addres
         console.error(`[keito-collab] ${documentName}: edit ${commit.op} not stored: ${reason}`);
         return answer({ type: 'failed', op: commit.op, reason });
       }
-      if (stored === 'read-only') return answer({ type: 'refused', op: commit.op, reason: stored });
+      if (stored === 'read-only' || stored === 'mismatch') return answer({ type: 'refused', op: commit.op, reason: stored });
       if (stored === 'deleted') return document.getConnections().forEach((c) => letGo(c, 'deleted'));
       if (stored !== 'stored' && stored !== 'known') return letGo(connection, letGoFor(stored));
       // Not applied before it is stored: another editor would see it, and an edit made over it

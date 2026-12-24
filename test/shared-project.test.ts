@@ -6,11 +6,11 @@ import * as Y from 'yjs';
 import { openStore } from '../server/collab/store';
 import { boardNodes } from '../src/collab/boards';
 import { noEdit } from '../src/collab/edits';
-import { type ProjectSeed, SCHEMA } from '../src/collab/model';
+import { type ProjectSeed, SCHEMA, projectTitle, renameProject } from '../src/collab/model';
 import { writeNodes } from '../src/collab/nodes';
-import { writeCredential } from '../src/collab/protocol';
+import { type Answer, readAnswer, writeCommit, writeCredential } from '../src/collab/protocol';
 import type { Doc } from '../src/model/types';
-import { type RunningServer, seedData, startServer, until } from './collab';
+import { administer, type RunningServer, seedData, startServer, until } from './collab';
 import { blank } from './helpers';
 import { stubPage, versionedDisk } from './page';
 
@@ -61,6 +61,47 @@ async function afterRestart() {
   await server.kill();
   server = await startServer(data);
   return editor();
+}
+
+/** The edit that renames the project of `state` to `title`, as a client sends it. */
+function renaming(state: Uint8Array, title: string): Uint8Array {
+  const ydoc = new Y.Doc();
+  Y.applyUpdate(ydoc, state);
+  const before = Y.encodeStateVector(ydoc);
+  renameProject(ydoc, title, null);
+  return Y.encodeStateAsUpdate(ydoc, before);
+}
+
+/** The project's title as stored, read from the file opened anew. */
+function storedTitle(): string {
+  const store = openStore(join(data, 'keito-collab.sqlite'));
+  try {
+    const ydoc = new Y.Doc();
+    Y.applyUpdate(ydoc, store.load(seed.id)!);
+    return projectTitle(ydoc);
+  } finally {
+    store.close();
+  }
+}
+
+/** A client that sends the server commits as given; `commit` resolves with the answer. */
+async function direct() {
+  const { HocuspocusProvider } = await import('@hocuspocus/provider');
+  const ydoc = new Y.Doc();
+  const provider = new HocuspocusProvider({ url: server.url, name: seed.id, document: ydoc, token: writeCredential({ token, schema: SCHEMA }) });
+  await new Promise<void>((resolve) => provider.on('synced', () => resolve()));
+  const commit = (op: string, update: Uint8Array) =>
+    new Promise<Answer>((resolve) => {
+      const hear = ({ payload }: { payload: string }): void => {
+        const answer = readAnswer(payload);
+        if (answer?.op !== op) return;
+        provider.off('stateless', hear);
+        resolve(answer);
+      };
+      provider.on('stateless', hear);
+      provider.sendStateless(writeCommit(op, update));
+    });
+  return { ydoc, commit, close: () => provider.destroy() };
 }
 
 const at = (n: Doc['nodes'][number] | undefined) => n && { x: n.x, y: n.y };
@@ -139,6 +180,56 @@ describe('a shared project', () => {
     } finally {
       store.close();
     }
+  });
+
+  it('refuses another edit under an op id already stored, live and in the store, after a killed server too', async () => {
+    const state = administer(data, (store) => store.load(seed.id)!);
+    const [a, b] = [renaming(state, 'A'), renaming(state, 'B')];
+    for (const round of ['first', 'after a restart']) {
+      const x = await direct();
+      try {
+        expect(await x.commit('op-1', a), round).toEqual({ type: 'saved', op: 'op-1' });
+        expect(await x.commit('op-1', b), round).toEqual({ type: 'refused', op: 'op-1', reason: 'mismatch' });
+        expect(await x.commit('op-1', a), round).toEqual({ type: 'saved', op: 'op-1' });
+        // Joined after the answers: it is sent the server's document as it is.
+        const y = await direct();
+        expect(projectTitle(y.ydoc), round).toBe('A');
+        y.close();
+      } finally {
+        x.close();
+      }
+      await server.kill();
+      expect(storedTitle(), round).toBe('A');
+      server = await startServer(data);
+    }
+  });
+
+  it('tells an edit sent again from another under its op id once compacted', () => {
+    administer(data, (store) => {
+      const state = store.load(seed.id)!;
+      const a = renaming(state, 'A');
+      store.commit(seed.id, 'op-1', a);
+      store.compact(seed.id, store.load(seed.id)!);
+      expect(store.commit(seed.id, 'op-1', a)).toBe('known');
+      expect(store.commit(seed.id, 'op-1', renaming(state, 'B'))).toBe('mismatch');
+    });
+    expect(storedTitle()).toBe('A');
+  });
+
+  it('stores what is sent under an op id kept without a digest by an earlier version, and holds the id to it', () => {
+    const state = administer(data, (store) => store.load(seed.id)!);
+    const a = renaming(state, 'A');
+    const db = new DatabaseSync(join(data, 'keito-collab.sqlite'));
+    db.exec('ALTER TABLE ops DROP COLUMN digest');
+    db.prepare('INSERT INTO ops (project, op, saved_at) VALUES (?, ?, ?)').run(seed.id, 'op-1', new Date().toISOString());
+    db.close();
+    administer(data, (store) => expect(store.commit(seed.id, 'op-1', a)).toBe('stored'));
+    expect(storedTitle()).toBe('A');
+    administer(data, (store) => {
+      expect(store.commit(seed.id, 'op-1', a)).toBe('known');
+      expect(store.commit(seed.id, 'op-1', renaming(state, 'B'))).toBe('mismatch');
+    });
+    expect(storedTitle()).toBe('A');
   });
 
   it('keeps a move whose store failed, says so, and stores it on retry', async () => {
