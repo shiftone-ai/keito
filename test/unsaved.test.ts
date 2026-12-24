@@ -96,6 +96,19 @@ describe('an edit the page closes on while the board is written elsewhere', () =
     expect(f.kept()).not.toEqual([]);
   });
 
+  it('stays when it is a cable whose device is gone, until it is let go', async () => {
+    const f = await folder(two());
+    const first = await f.open();
+    first.s().mutate((d) => ({ ...d, edges: [{ id: 'e1', from: { node: 'n1' }, to: { node: 'n2' }, signal: 'video', label: '', length: null, arrow: 'none', note: '' }] }));
+    f.elsewhere((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== 'n2') }));
+    await first.close();
+    const next = await f.open();
+    expect(next.s().unsaved).toHaveLength(1);
+    next.s().restoreUnsaved();
+    await wait(1000);
+    expect([f.file().edges, next.s().unsaved.length, f.kept().length]).toEqual([[], 1, 1]);
+  });
+
   it('is brought back though a shared device was changed elsewhere later', async () => {
     const f = await folder(board('aaa', [shared()], ''));
     const first = await f.open();

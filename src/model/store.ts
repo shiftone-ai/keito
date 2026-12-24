@@ -33,7 +33,7 @@ import { registerSignals } from './signals';
 import { type Entry, type SharedEdit, type ShareNode, alikeButShared, canShare, catalog, lacks, leading, newKey, pull, stamp, takeFrom, takeNews, withSharedNow } from './shared';
 import { type Doc, type Edge, type Node, type Rect, type Revision, type UserPreset, emptyMeta } from './types';
 import type { Pt } from './types';
-import { broughtBack, wasSaved } from './unsaved';
+import { broughtBack, leavesOut, wasSaved } from './unsaved';
 
 /** A board of this machine takes every edit. */
 const takesAll = (): boolean => true;
@@ -196,7 +196,7 @@ export interface State {
   renameProject(from: string, to: string): void;
   /** Settle a conflict: take the board as it is on disk, or write this page's version over it. */
   resolveConflict(choice: 'reload' | 'overwrite'): void;
-  /** Make the first of `unsaved` to the board as it is now, one step to undo; it is let go of once saved. */
+  /** Make the first of `unsaved` to the board as it is now, one step to undo; it is let go of once saved, unless a line of it has nowhere to go. */
   restoreUnsaved(): void;
   /** Let go of the first of `unsaved`. */
   discardUnsaved(): void;
@@ -590,6 +590,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           const [first, ...rest] = get().unsaved;
           if (!first || get().viewing) return;
           get().mutate((d) => broughtBack(first, d));
+          if (leavesOut(first, get().doc)) return say('接続先が削除されているケーブルは復元できませんでした');
           set({ unsaved: rest });
           say('保存されていなかった変更を復元しました（⌘Z で戻せます）');
           if (await save.flush()) dropUnsaved(first.page, first.doc.id);
