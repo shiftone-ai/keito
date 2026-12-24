@@ -1,6 +1,7 @@
 import { pinComments } from './comments';
 import { fingerprint, stillIn } from './history';
 import { fitLegends } from './legend';
+import { alikeButShared, takeNews } from './shared';
 import type { State } from './store';
 import type { Edits } from './target';
 import type { Doc } from './types';
@@ -20,7 +21,7 @@ export interface EditsHost {
 export type KeptSteps = Pick<State, 'past' | 'future' | 'view'>;
 
 export interface LocalEdits extends Edits {
-  /** The steps kept for a board shown again, if it is still the drawing it was left as; taken up once. */
+  /** The steps kept for a board shown again, if it is still the drawing it was left as but for what it shares with others; taken up once. */
   takeUp(doc: Doc): KeptSteps | null;
   /** Forget the steps of every board left. */
   clear(): void;
@@ -30,10 +31,11 @@ export interface LocalEdits extends Edits {
  * The edits of a board of this machine's store. It takes every tool; its undo steps are the board as
  * it was before each operation. Those of a board left for another tab in this window are kept for
  * coming back to it, and taken up again only if the board is still the drawing it was (not changed
- * meanwhile from the command line, say), where those steps still apply.
+ * meanwhile from the command line, say), where those steps still apply. Shared devices edited on
+ * another board meanwhile are no such change: the steps take them in.
  */
 export function localEdits(host: EditsHost): LocalEdits {
-  const kept = new Map<string, KeptSteps & { print: string }>();
+  const kept = new Map<string, KeptSteps & { doc: Doc }>();
   /** The redo steps the last operation's beginning cleared, with the steps it left: put back if it is called off. */
   let cleared: { past: Doc[]; future: Doc[] } | null = null;
   return {
@@ -74,12 +76,15 @@ export function localEdits(host: EditsHost): LocalEdits {
       }),
     keepSteps(was) {
       // Where an older state was looked at is not where the board was.
-      kept.set(was.doc.id, { past: was.past, future: was.future, view: was.viewing?.view ?? was.view, print: fingerprint(was.doc) });
+      kept.set(was.doc.id, { past: was.past, future: was.future, view: was.viewing?.view ?? was.view, doc: was.doc });
     },
     takeUp(doc) {
       const back = kept.get(doc.id);
       kept.delete(doc.id);
-      return back && back.print === fingerprint(doc) ? back : null;
+      if (!back || fingerprint(back.doc) === fingerprint(doc)) return back ?? null;
+      if (!alikeButShared(back.doc, doc)) return null;
+      const news = (step: Doc): Doc => takeNews(step, back.doc, doc);
+      return { past: back.past.map(news), future: back.future.map(news), view: back.view };
     },
     clear: () => kept.clear(),
     // The field typed into holds the text until it is written whole (see TextEditor in Canvas.tsx).
