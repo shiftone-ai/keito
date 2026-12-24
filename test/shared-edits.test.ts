@@ -6,7 +6,7 @@ import { allIds, freshId } from '../src/model/ids';
 import { cableTable } from '../src/model/lists';
 import { JUNCTION, makeDevice, makeLegend, makeNode, presetOf } from '../src/model/presets';
 import type { DeviceNode, Doc, EdgeEnd, Node, Pt } from '../src/model/types';
-import { type RunningServer, seedData, startServer, until } from './collab';
+import { type RunningServer, seedData, startRelay, startServer, until } from './collab';
 import { blank } from './helpers';
 import { stubPage, versionedDisk } from './page';
 
@@ -32,14 +32,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-/** An editor with its own local boards, showing the shared project's system board; `page`: the one listening to the page closing. */
-async function editor(options: { page?: boolean } = {}) {
+/** An editor with its own local boards, showing the shared project's system board; `page`: the one listening to the page closing; `url`: where it connects instead of the server. */
+async function editor({ url = server.url, ...options }: { page?: boolean; url?: string } = {}) {
   const { createEditSession } = await import('../src/model/store');
   const session = createEditSession(options);
   sessions.push(session);
   const disk = versionedDisk([{ ...blank('local'), meta: { title: 'ローカル', project: '' } }]);
   await session.boot(disk.backend);
-  await session.openCollab({ server: server.url, project: seed.id, token });
+  await session.openCollab({ server: url, project: seed.id, token });
   const s = () => session.useStore.getState();
   const node = (id: string) => s().doc.nodes.find((n) => n.id === id);
   /** Put a node on the board as the toolbar does: made with ids from what is on the board, in one step. */
@@ -149,6 +149,65 @@ describe('basic edits of a shared board', () => {
     await until(() => JSON.stringify(at(a.node(shape()))) === JSON.stringify(at(b.node(shape()))), 5_000, 'the two editors to agree');
     expect([{ x: 100, y: 0 }, { x: 0, y: 100 }]).toContainEqual(at(a.node(shape())));
   });
+
+  it('puts a node two editors moved at once back where it was when the one whose place it has undoes the move, and there again on redo', async () => {
+    const a = await editor();
+    const b = await editor();
+    a.drag(shape(), { x: 100, y: 0 });
+    b.drag(shape(), { x: 0, y: 100 });
+    await a.stored();
+    await b.stored();
+    await until(() => JSON.stringify(at(a.node(shape()))) === JSON.stringify(at(b.node(shape()))), 5_000, 'the two editors to agree');
+    const place = at(a.node(shape()))!;
+    const [kept, other] = place.x === 100 ? [a, b] : [b, a];
+
+    kept.s().undo();
+    expect(at(kept.node(shape()))).toEqual({ x: 0, y: 0 });
+    await until(() => JSON.stringify(at(other.node(shape()))) === JSON.stringify({ x: 0, y: 0 }), 5_000, 'the undo to reach the other editor');
+    kept.s().redo();
+    expect(at(kept.node(shape()))).toEqual(place);
+    await until(() => JSON.stringify(at(other.node(shape()))) === JSON.stringify(place), 5_000, 'the redo to reach the other editor');
+  });
+
+  it('gives a device whose IP address two editors changed at once its earlier one when the one whose value it has undoes the change', async () => {
+    const a = await editor();
+    const b = await editor();
+    const device = a.add((t) => ({ ...makeDevice(presetOf('pc')!, 300, 0, t), ip: '10.0.0.1' }));
+    const ip = (x: typeof a) => (x.node(device.id) as DeviceNode | undefined)?.ip;
+    await until(() => ip(b) === '10.0.0.1', 5_000, 'the device to reach the other editor');
+    a.s().updateNode(device.id, { ip: '10.0.0.2' });
+    b.s().updateNode(device.id, { ip: '10.0.0.3' });
+    await a.stored();
+    await b.stored();
+    await until(() => ip(a) === ip(b), 5_000, 'the two editors to agree');
+    const [kept, other] = ip(a) === '10.0.0.2' ? [a, b] : [b, a];
+
+    kept.s().undo();
+    expect(ip(kept)).toBe('10.0.0.1');
+    await until(() => ip(other) === '10.0.0.1', 5_000, 'the undo to reach the other editor');
+  });
+
+  it('brings back a node taken off by one editor on undo when the server had heard of a move by the other first', async () => {
+    const relay = await startRelay(server.url);
+    try {
+      const a = await editor({ url: relay.url });
+      const b = await editor();
+      relay.cut();
+      await until(() => a.s().collab?.link === 'offline', 5_000, 'the editor to be offline');
+      b.drag(shape(), { x: 240, y: 120 });
+      await b.stored();
+      a.s().mutate((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== shape()) }));
+      relay.reopen();
+      await until(() => a.s().collab?.pending === 0 && !b.node(shape()), 15_000, 'the node to be taken off for both editors');
+
+      a.s().undo();
+      expect(at(a.node(shape()))).toEqual({ x: 0, y: 0 });
+      await until(() => !!b.node(shape()), 5_000, 'the undo to reach the other editor');
+      expect(b.node(shape())).toEqual(a.node(shape()));
+    } finally {
+      await relay.close();
+    }
+  }, 30_000);
 
   it("undoes this editor's own edits one operation at a time, keeping what the other editor did", async () => {
     const a = await editor();
