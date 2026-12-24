@@ -50,8 +50,8 @@ function desktopBackend(): Backend {
       serials.set(id, readSerial(raw?.serial));
       return readBoard(raw);
     },
-    save: async (doc, force) => {
-      const known = serials.get(doc.id);
+    save: async (doc, force, base) => {
+      const known = base ?? serials.get(doc.id);
       try {
         // Written on the version read; a board never read here (just made) has nothing to check.
         const done = await invoke<{ serial: number }>('save_board', { doc, base: force || known === undefined ? null : known, writer });
@@ -101,7 +101,7 @@ function desktopBackend(): Backend {
     assetUrl: (boardId, src) => (src.startsWith('asset:') ? `${ASSETS}${boardId}/${src.slice('asset:'.length)}` : src),
     // The window waits for the last write as it closes (see below), so nothing is left to the last moment.
     fitsExitSave: () => true,
-    exitSave: (doc: Doc) => void desktop.save(doc).catch(() => {}),
+    exitSave: (doc: Doc, base) => void desktop.save(doc, false, base).catch(() => {}),
     // Not the web view's IndexedDB: kept there, a shared project would be said to be kept on this device, with nothing yet to open it from again (#25).
     device: null,
   };

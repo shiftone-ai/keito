@@ -46,7 +46,8 @@ export function versionedDisk(boards: Doc[]) {
     watch: (hear) => { watchers.add(hear); return () => { watchers.delete(hear); }; },
     assetUrl: (_, src) => src,
     fitsExitSave: () => true,
-    exitSave: () => {},
+    exitSave: (doc, on) => void backend.save(doc, false, on).catch(() => {}),
+    serialOf: (id) => known.get(id),
     list: async () => [...kept.values()].map(({ doc }) => ({ id: doc.id, title: doc.meta.title, updated: 0, project: doc.meta.project || undefined, kind: doc.kind })),
     load: async (id) => {
       if (box.delay) await new Promise((r) => setTimeout(r, box.delay));
@@ -55,10 +56,10 @@ export function versionedDisk(boards: Doc[]) {
       known.set(id, k.serial);
       return structuredClone(k.doc);
     },
-    save: async (doc, force) => {
+    save: async (doc, force, on) => {
       if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
       const k = kept.get(doc.id);
-      const base = force ? undefined : known.get(doc.id);
+      const base = force ? undefined : (on ?? known.get(doc.id));
       if (base !== undefined && !k) throw new Gone();
       if (base !== undefined && k && k.serial !== base) throw new Conflict(k.serial);
       const serial = (k?.serial ?? 0) + 1;
