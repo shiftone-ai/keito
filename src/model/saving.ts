@@ -22,6 +22,12 @@ export interface SavingHost {
   beforeFlush(): Promise<void>;
   /** What is done before the board is left: its state kept in its history. */
   beforeLeave(): Promise<void>;
+  /** Whether shared things edited here are still on their way to the project's other boards, or held back until a conflict is settled. */
+  sendingShared(): boolean;
+  /** Whether nothing in `doc` is the user's to lose: it only took in shared things from the other boards. */
+  onlyTaken(doc: Doc): boolean;
+  /** Take in the board as the store has it now. */
+  pickUp(): void;
 }
 
 /** The saving of a board of this machine's store, and what the rest of the session tells it. */
@@ -127,7 +133,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     } catch (e) {
       if (!here()) return console.error(e);
       // Written or deleted elsewhere since it was read here: the user settles it (see resolveConflict).
-      if (e instanceof Conflict) return void enterConflict('conflict');
+      if (e instanceof Conflict) return host.onlyTaken(host.get().doc) ? host.pickUp() : enterConflict('conflict');
       if (e instanceof Gone) return void enterConflict('gone');
       console.error(e);
       host.set({ saving: 'error', saveError: e instanceof Error ? e.message : String(e) });
@@ -196,7 +202,10 @@ export function localSaving(host: SavingHost): LocalSaving {
   function closing(): boolean {
     const doc = unsaved();
     const b = host.backend();
-    if (!doc || !b) return false;
+    if (!b) return false;
+    // What goes to the other boards cannot be sent as the page goes: it asks, and finishes sending meanwhile.
+    if (host.sendingShared()) return void flush(), true;
+    if (!doc) return false;
     const stuck = ['conflict', 'gone', 'error'].includes(host.get().saving);
     // A write still under way: the one sent on leaving would be made on the version before it and be
     // refused, the last edits lost. The page asks, and finishes writing meanwhile.

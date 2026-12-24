@@ -34,51 +34,56 @@ export function stubPage({ realTimers = false } = {}): { listeners: Record<strin
 /**
  * A folder of boards that, like the real ones, numbers each write and refuses one made on an older
  * version (Conflict) or on a board deleted meanwhile (Gone). `delay` holds up reads, `saveDelay` writes.
+ * `another` opens it in another window: each hears of the other's writes 120 ms later.
  */
 export function versionedDisk(boards: Doc[]) {
   const kept = new Map<string, { doc: Doc; serial: number }>(boards.map((d) => [d.id, { doc: d, serial: 1 }]));
-  const known = new Map<string, number>();
   const states = new Map<string, Doc>();
-  const watchers = new Set<(news: BoardNews) => void>();
-  const box = { kept, delay: 0, saveDelay: 0, notify: (news: BoardNews) => watchers.forEach((hear) => hear(news)) };
-  const backend: Backend = {
-    mode: 'server',
-    assets: false,
-    watch: (hear) => { watchers.add(hear); return () => { watchers.delete(hear); }; },
-    assetUrl: (_, src) => src,
-    fitsExitSave: () => true,
-    exitSave: (doc, on) => void backend.save(doc, false, on).catch(() => {}),
-    serialOf: (id) => known.get(id),
-    list: async () => [...kept.values()].map(({ doc }) => ({ id: doc.id, title: doc.meta.title, updated: 0, project: doc.meta.project || undefined, kind: doc.kind })),
-    load: async (id) => {
-      if (box.delay) await new Promise((r) => setTimeout(r, box.delay));
-      const k = kept.get(id);
-      if (!k) return null;
-      known.set(id, k.serial);
-      return structuredClone(k.doc);
-    },
-    save: async (doc, force, on) => {
-      if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
-      const k = kept.get(doc.id);
-      const base = force ? undefined : (on ?? known.get(doc.id));
-      if (base !== undefined && !k) throw new Gone();
-      if (base !== undefined && k && k.serial !== base) throw new Conflict(k.serial);
-      const serial = (k?.serial ?? 0) + 1;
-      kept.set(doc.id, { doc, serial });
-      known.set(doc.id, serial);
-    },
-    remove: async (id) => void kept.delete(id),
-    trash: async () => [],
-    restore: async () => '',
-    putAsset: async (_, d) => d,
-    saveRevision: async (id, revision, doc) => {
-      if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
-      states.set(`${id}/${revision}`, doc);
-    },
-    loadRevision: async (id, revision) => structuredClone(states.get(`${id}/${revision}`) ?? null),
-    removeRevision: async (id, revision) => void states.delete(`${id}/${revision}`),
-    loadPresets: async () => [],
-    savePresets: async () => {},
+  const watchers = new Map<(news: BoardNews) => void, Backend>();
+  const box = { kept, delay: 0, saveDelay: 0, notify: (news: BoardNews) => watchers.forEach((_, hear) => hear(news)) };
+  const open = (): Backend => {
+    const known = new Map<string, number>();
+    const backend: Backend = {
+      mode: 'server',
+      assets: false,
+      watch: (hear) => { watchers.set(hear, backend); return () => { watchers.delete(hear); }; },
+      assetUrl: (_, src) => src,
+      fitsExitSave: () => true,
+      exitSave: (doc, on) => void backend.save(doc, false, on).catch(() => {}),
+      serialOf: (id) => known.get(id),
+      list: async () => [...kept.values()].map(({ doc }) => ({ id: doc.id, title: doc.meta.title, updated: 0, project: doc.meta.project || undefined, kind: doc.kind })),
+      load: async (id) => {
+        if (box.delay) await new Promise((r) => setTimeout(r, box.delay));
+        const k = kept.get(id);
+        if (!k) return null;
+        known.set(id, k.serial);
+        return structuredClone(k.doc);
+      },
+      save: async (doc, force, on) => {
+        if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
+        const k = kept.get(doc.id);
+        const base = force ? undefined : (on ?? known.get(doc.id));
+        if (base !== undefined && !k) throw new Gone();
+        if (base !== undefined && k && k.serial !== base) throw new Conflict(k.serial);
+        const serial = (k?.serial ?? 0) + 1;
+        kept.set(doc.id, { doc, serial });
+        known.set(doc.id, serial);
+        for (const [hear, window] of watchers) if (window !== backend) setTimeout(() => watchers.has(hear) && hear({ id: doc.id, serial }), 120);
+      },
+      remove: async (id) => void kept.delete(id),
+      trash: async () => [],
+      restore: async () => '',
+      putAsset: async (_, d) => d,
+      saveRevision: async (id, revision, doc) => {
+        if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
+        states.set(`${id}/${revision}`, doc);
+      },
+      loadRevision: async (id, revision) => structuredClone(states.get(`${id}/${revision}`) ?? null),
+      removeRevision: async (id, revision) => void states.delete(`${id}/${revision}`),
+      loadPresets: async () => [],
+      savePresets: async () => {},
+    };
+    return backend;
   };
-  return { backend, box };
+  return { backend: open(), box, another: open };
 }
