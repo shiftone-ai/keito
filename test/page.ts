@@ -33,13 +33,13 @@ export function stubPage({ realTimers = false } = {}): { listeners: Record<strin
 
 /**
  * A folder of boards that, like the real ones, numbers each write and refuses one made on an older
- * version (Conflict) or on a board deleted meanwhile (Gone). `delay` holds up reads.
+ * version (Conflict) or on a board deleted meanwhile (Gone). `delay` holds up reads, `saveDelay` writes.
  */
 export function versionedDisk(boards: Doc[]) {
   const kept = new Map<string, { doc: Doc; serial: number }>(boards.map((d) => [d.id, { doc: d, serial: 1 }]));
   const known = new Map<string, number>();
   const watchers = new Set<(news: BoardNews) => void>();
-  const box = { kept, delay: 0, notify: (news: BoardNews) => watchers.forEach((hear) => hear(news)) };
+  const box = { kept, delay: 0, saveDelay: 0, notify: (news: BoardNews) => watchers.forEach((hear) => hear(news)) };
   const backend: Backend = {
     mode: 'server',
     assets: false,
@@ -56,6 +56,7 @@ export function versionedDisk(boards: Doc[]) {
       return structuredClone(k.doc);
     },
     save: async (doc, force) => {
+      if (box.saveDelay) await new Promise((r) => setTimeout(r, box.saveDelay));
       const k = kept.get(doc.id);
       const base = force ? undefined : known.get(doc.id);
       if (base !== undefined && !k) throw new Gone();
