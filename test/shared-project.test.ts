@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { openStore } from '../server/collab/store';
+import { openSqliteStore } from '../server/collab/sqliteStore';
 import { boardNodes } from '../src/collab/boards';
 import { noEdit } from '../src/collab/edits';
 import { type ProjectSeed, SCHEMA, projectTitle, renameProject } from '../src/collab/model';
@@ -74,7 +74,7 @@ function renaming(state: Uint8Array, title: string): Uint8Array {
 
 /** The project's title as stored, read from the file opened anew. */
 function storedTitle(): string {
-  const store = openStore(join(data, 'keito-collab.sqlite'));
+  const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
   try {
     const ydoc = new Y.Doc();
     Y.applyUpdate(ydoc, store.load(seed.id)!);
@@ -127,7 +127,7 @@ describe('a shared project', () => {
   });
 
   it('turns away a client that knows the project id but holds no grant for it', async () => {
-    const other = openStore(join(data, 'keito-collab.sqlite'));
+    const other = openSqliteStore(join(data, 'keito-collab.sqlite'));
     const elsewhere = other.initProject({ title: '別の案件', board: '配置', shape: '図形' });
     const stranger = other.addGrant(elsewhere.id).token;
     other.close();
@@ -172,7 +172,7 @@ describe('a shared project', () => {
   });
 
   it('stores an edit sent again under the same op id once', () => {
-    const store = openStore(join(data, 'keito-collab.sqlite'));
+    const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
     try {
       const update = Y.encodeStateAsUpdate(new Y.Doc());
       expect(store.commit(seed.id, 'op-1', update)).toBe('stored');

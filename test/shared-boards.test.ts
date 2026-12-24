@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { openStore } from '../server/collab/store';
+import { openSqliteStore } from '../server/collab/sqliteStore';
+import type { CollabStore } from '../server/collab/store';
 import { type SharedProject, joinProject } from '../src/collab/client';
 import { boardList, deleteBoard, restoreBoard } from '../src/collab/boards';
 import { type ProjectSeed, SCHEMA, seedProject } from '../src/collab/model';
@@ -46,8 +47,8 @@ async function afterRestart(): Promise<SharedProject> {
 }
 
 /** Do to the project what the administration commands (npm run collab) do, while the server runs. */
-function administer(fn: (store: ReturnType<typeof openStore>) => void): void {
-  const store = openStore(join(data, 'keito-collab.sqlite'));
+function administer(fn: (store: CollabStore) => void): void {
+  const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
   try {
     fn(store);
   } finally {

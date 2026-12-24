@@ -7,7 +7,8 @@ import * as Y from 'yjs';
 import { diskPictures } from '../server/collab/diskPictures';
 import { type PictureEngine, type PictureStore, pictureStore } from '../server/collab/pictureStore';
 import { type PictureSweep, pictureSweep } from '../server/collab/pictureSweep';
-import { type CollabStore, openStore } from '../server/collab/store';
+import { openSqliteStore } from '../server/collab/sqliteStore';
+import type { CollabStore } from '../server/collab/store';
 import { addBoard, boardNodes, deleteBoard } from '../src/collab/boards';
 import type { ProjectSeed } from '../src/collab/model';
 import { sharedSrc } from '../src/collab/pictureRef';
@@ -85,7 +86,7 @@ describe('the pictures no board uses', () => {
 
   /** The server's own parts over what it keeps (the SQLite file, the pictures' bytes), as `serve` puts them together, started anew. */
   function start(perProject = Infinity): void {
-    store = openStore(join(data, 'keito-collab.sqlite'));
+    store = openSqliteStore(join(data, 'keito-collab.sqlite'));
     pictures = pictureStore(engine, { perProject });
     sweep = pictureSweep(store, pictures, PERIOD);
   }

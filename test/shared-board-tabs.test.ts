@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openStore } from '../server/collab/store';
+import { openSqliteStore } from '../server/collab/sqliteStore';
 import type { ProjectSeed } from '../src/collab/model';
 import { type RunningServer, seedData, startServer, until } from './collab';
 import { blank } from './helpers';
@@ -158,7 +158,7 @@ describe("a shared project's boards on screen", () => {
   it('leaves for the board of this machine and says so when the project is deleted while open', async () => {
     const told = vi.spyOn(window, 'alert');
     const a = await editor();
-    const store = openStore(join(data, 'keito-collab.sqlite'));
+    const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
     try {
       store.deleteProject(seed.id);
     } finally {

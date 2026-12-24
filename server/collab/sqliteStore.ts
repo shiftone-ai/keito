@@ -1,0 +1,214 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import * as Y from 'yjs';
+import { type ProjectSeed, SCHEMA, seedProject } from '../../src/collab/model';
+import type { Role } from '../../src/collab/protocol';
+import type { Doc } from '../../src/model/types';
+import type { CollabStore } from './store';
+
+const digest = (of: string | Uint8Array): string => createHash('sha256').update(of).digest('hex');
+const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'editor');
+
+/**
+ * The collaboration server's store in one SQLite file. A project's Yjs state is the binary as last
+ * compacted plus the edits stored since. The op id each edit was committed with is kept with the
+ * digest of the edit. A deleted project is marked `deleted_at`, a revoked grant `revoked_at`, and a
+ * picture found to be used by no board has a row with when it was found so, `found_at`.
+ */
+export function openSqliteStore(file: string): CollabStore {
+  // A write the server waits on is answered within the timeout or fails: the server answers the
+  // client `failed`, and the client sends it again.
+  const db = new DatabaseSync(file, { timeout: 250 });
+  // FULL: an edit answered `saved` survives a power cut, not only a crash of the server.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      schema INTEGER NOT NULL,
+      initialized_at TEXT NOT NULL,
+      state BLOB NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS updates (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      project TEXT NOT NULL REFERENCES projects(id),
+      data BLOB NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ops (
+      project TEXT NOT NULL REFERENCES projects(id),
+      op TEXT NOT NULL,
+      saved_at TEXT NOT NULL,
+      digest TEXT,
+      PRIMARY KEY (project, op)
+    );
+    CREATE TABLE IF NOT EXISTS grants (
+      id TEXT PRIMARY KEY,
+      project TEXT NOT NULL REFERENCES projects(id),
+      token_hash TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'editor',
+      revoked_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS unused_pictures (
+      project TEXT NOT NULL REFERENCES projects(id),
+      name TEXT NOT NULL,
+      found_at TEXT NOT NULL,
+      PRIMARY KEY (project, name)
+    );
+  `);
+
+  // CREATE TABLE IF NOT EXISTS leaves a table made before a column was added without it.
+  const addColumn = (table: string, column: string, type: string): void => {
+    if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  };
+  addColumn('projects', 'deleted_at', 'TEXT');
+  // Grants made before there were viewers were editors'.
+  addColumn('grants', 'role', "TEXT NOT NULL DEFAULT 'editor'");
+  addColumn('grants', 'revoked_at', 'TEXT');
+  // Left null for the ops stored before there were digests: what they stored is not known (see commit).
+  addColumn('ops', 'digest', 'TEXT');
+
+  function inTransaction<T>(fn: () => T): T {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  const now = (): string => new Date().toISOString();
+  const isDeleted = (id: string): boolean => !!sql.deletedAt.get(id)?.deleted_at;
+  const sql = {
+    addProject: db.prepare('INSERT INTO projects (id, schema, initialized_at, state) VALUES (?, ?, ?, ?)'),
+    addGrant: db.prepare('INSERT INTO grants (id, project, token_hash, created_at, role) VALUES (?, ?, ?, ?, ?)'),
+    grantOf: db.prepare('SELECT id FROM grants WHERE token_hash = ?'),
+    grant: db.prepare('SELECT project, role, revoked_at FROM grants WHERE id = ?'),
+    grants: db.prepare('SELECT id, role, created_at, revoked_at FROM grants WHERE project = ? ORDER BY created_at, id'),
+    revoke: db.prepare('UPDATE grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
+    schema: db.prepare('SELECT schema FROM projects WHERE id = ?'),
+    deletedAt: db.prepare('SELECT deleted_at FROM projects WHERE id = ?'),
+    markDeleted: db.prepare('UPDATE projects SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL'),
+    unmarkDeleted: db.prepare('UPDATE projects SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL'),
+    state: db.prepare('SELECT state FROM projects WHERE id = ?'),
+    edits: db.prepare('SELECT data FROM updates WHERE project = ? ORDER BY seq'),
+    op: db.prepare('SELECT digest FROM ops WHERE project = ? AND op = ?'),
+    addEdit: db.prepare('INSERT INTO updates (project, data) VALUES (?, ?)'),
+    addOp: db.prepare('INSERT INTO ops (project, op, saved_at, digest) VALUES (?, ?, ?, ?)'),
+    setDigest: db.prepare('UPDATE ops SET digest = ? WHERE project = ? AND op = ?'),
+    setState: db.prepare('UPDATE projects SET state = ? WHERE id = ?'),
+    dropEdits: db.prepare('DELETE FROM updates WHERE project = ?'),
+    unused: db.prepare('SELECT name, found_at FROM unused_pictures WHERE project = ?'),
+    markUnused: db.prepare('INSERT OR IGNORE INTO unused_pictures (project, name, found_at) VALUES (?, ?, ?)'),
+    unmarkUnused: db.prepare('DELETE FROM unused_pictures WHERE project = ? AND name = ?'),
+    unmarkAllUnused: db.prepare('DELETE FROM unused_pictures WHERE project = ?'),
+  };
+
+  return {
+    initProject(input: { title: string; board: string; shape: string; kind?: Doc['kind'] }): ProjectSeed {
+      const seed: ProjectSeed = {
+        id: randomUUID(),
+        title: input.title,
+        board: { id: randomUUID(), title: input.board, kind: input.kind },
+        shape: { id: randomUUID(), text: input.shape, x: 0, y: 0, w: 160, h: 80 },
+      };
+      const ydoc = new Y.Doc();
+      seedProject(ydoc, seed);
+      sql.addProject.run(seed.id, SCHEMA, now(), Y.encodeStateAsUpdate(ydoc));
+      return seed;
+    },
+
+    addGrant(project: string, role: Role = 'editor'): { id: string; token: string } {
+      const id = randomUUID();
+      const token = randomBytes(32).toString('base64url');
+      sql.addGrant.run(id, project, digest(token), now(), role);
+      return { id, token };
+    },
+
+    grantOf(token: string): string | null {
+      const row = sql.grantOf.get(digest(token));
+      return row ? String(row.id) : null;
+    },
+
+    grant(id: string): { project: string; role: Role; revoked: boolean } | null {
+      const row = sql.grant.get(id);
+      return row ? { project: String(row.project), role: roleOf(row.role), revoked: !!row.revoked_at } : null;
+    },
+
+    grants(project: string): { id: string; role: Role; created: string; revoked: string | null }[] {
+      return sql.grants.all(project).map((r) => ({ id: String(r.id), role: roleOf(r.role), created: String(r.created_at), revoked: r.revoked_at ? String(r.revoked_at) : null }));
+    },
+
+    revokeGrant(id: string): boolean {
+      return sql.revoke.run(now(), id).changes > 0;
+    },
+
+    projectSchema(id: string): number | null {
+      const row = sql.schema.get(id);
+      return row ? Number(row.schema) : null;
+    },
+
+    isDeleted,
+
+    deleteProject(id: string): boolean {
+      return sql.markDeleted.run(now(), id).changes > 0;
+    },
+
+    restoreProject(id: string): boolean {
+      return inTransaction(() => {
+        if (!sql.unmarkDeleted.run(id).changes) return false;
+        sql.unmarkAllUnused.run(id);
+        return true;
+      });
+    },
+
+    load(id: string): Uint8Array | null {
+      const row = sql.state.get(id);
+      if (!row) return null;
+      const edits = sql.edits.all(id).map((r) => r.data as Uint8Array);
+      return Y.mergeUpdates([row.state as Uint8Array, ...edits]);
+    },
+
+    commit<R extends string>(project: string, op: string, update: Uint8Array, refusal: () => R | null = () => null): 'stored' | 'known' | 'mismatch' | 'deleted' | R {
+      return inTransaction(() => {
+        const refused = refusal();
+        if (refused) return refused;
+        if (isDeleted(project)) return 'deleted';
+        const sent = digest(update);
+        const kept = sql.op.get(project, op);
+        if (kept?.digest) return kept.digest === sent ? 'known' : 'mismatch';
+        sql.addEdit.run(project, update);
+        if (kept) sql.setDigest.run(sent, project, op);
+        else sql.addOp.run(project, op, now(), sent);
+        return 'stored';
+      });
+    },
+
+    compact(project: string, state: Uint8Array): void {
+      inTransaction(() => {
+        sql.setState.run(state, project);
+        sql.dropEdits.run(project);
+      });
+    },
+
+    unusedPictures(project: string): Map<string, number> {
+      return new Map(sql.unused.all(project).map((r) => [String(r.name), Date.parse(String(r.found_at))]));
+    },
+
+    markUnusedPictures(project: string, names: readonly string[], found: number): void {
+      const at = new Date(found).toISOString();
+      inTransaction(() => names.forEach((name) => sql.markUnused.run(project, name, at)));
+    },
+
+    unmarkUnusedPictures(project: string, names: readonly string[]): void {
+      inTransaction(() => names.forEach((name) => sql.unmarkUnused.run(project, name)));
+    },
+
+    close(): void {
+      db.close();
+    },
+  };
+}

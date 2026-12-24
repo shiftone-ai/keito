@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { type RawData, WebSocket, WebSocketServer } from 'ws';
-import { type CollabStore, openStore } from '../server/collab/store';
+import { openSqliteStore } from '../server/collab/sqliteStore';
+import type { CollabStore } from '../server/collab/store';
 import type { DeviceStore, KeptProject } from '../src/collab/kept';
 import type { ProjectSeed } from '../src/collab/model';
 import type { Doc } from '../src/model/types';
@@ -14,7 +15,7 @@ import type { Doc } from '../src/model/types';
 /** A new data folder for the collaboration server, holding one project and an editor's credential for it. */
 export function seedData(kind?: Doc['kind']): { data: string; seed: ProjectSeed; token: string } {
   const data = mkdtempSync(join(tmpdir(), 'keito-collab-'));
-  const store = openStore(join(data, 'keito-collab.sqlite'));
+  const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
   try {
     const seed = store.initProject({ title: '共有テスト', board: '配置', shape: '図形', kind });
     return { data, seed, token: store.addGrant(seed.id).token };
@@ -35,7 +36,7 @@ export function storedEdits(data: string, project: string): number {
 
 /** Do to the projects in `data` what the administration commands (npm run collab) do, while the server runs. */
 export function administer<T>(data: string, fn: (store: CollabStore) => T): T {
-  const store = openStore(join(data, 'keito-collab.sqlite'));
+  const store = openSqliteStore(join(data, 'keito-collab.sqlite'));
   try {
     return fn(store);
   } finally {

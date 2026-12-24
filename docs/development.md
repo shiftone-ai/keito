@@ -28,7 +28,7 @@ src/ui/        ツールバー・インスペクタ・各パネル
 src/platform/  保存先とファイル入出力の境界（ブラウザ版とデスクトップアプリで差し替える）
 src/collab/    共有案件の Yjs のデータの形、保存確認のやり取り、共同編集サーバーへの接続、端末内の写し、共有中のボードの保存先
 server/        ボードのフォルダの読み書き（store.ts: 開発サーバーと CLI で共通）と、開発サーバーの保存 API・変更通知
-server/collab/ 共同編集サーバー（Hocuspocus）と、その SQLite の保存先・管理コマンド（npm run collab）
+server/collab/ 共同編集サーバー（Hocuspocus）と、その保存先（store.ts: interface、sqliteStore.ts: SQLite の実装）・管理コマンド（npm run collab）
 cli/           コマンドライン（npm run keito）
 e2e/           ブラウザでの E2E（Playwright）
 .claude/       Claude Code 向けの使い方（skills/keito）
@@ -111,6 +111,7 @@ npm run collab -- delete <案件 id>  # 共有案件を削除する（restore <�
   大きさは `10GB`・`500MB` のように KB・MB・GB・TB を付けて書きます（単位がなければバイト数）。期間は `30d`・`12h` のように d（日）・h（時間）・m（分）・s（秒）を付けて、1 秒以上で書きます。
 - サーバーは、案件の画像の合計を、案件の画像を最初に一覧したときから数えます。`pictures/` のファイルを手で変えるときは、サーバーを止めてから行います。
 - 画像の置き場所は `PictureEngine`（`server/collab/pictureStore.ts`）で差し替えます。案件の上限、1 枚ずつ保存する順番、使われない画像を消す規則は、`pictureStore` と `server/collab/pictureSweep.ts` がこの interface だけを使って決めます。ディスクに置く分は `server/collab/diskPictures.ts` で、一時ファイルへの書き込み・fsync・名前の変更と、ディスクの空きの読み取りを受け持ちます。どの置き場所を使うかは、`server/collab/cli.ts` の `serve` だけが決めます。置き場所が守ることは `test/pictureEngine.ts` の `everyEngine` にテストとして書いてあり、メモリに置くテスト用の実装（`memoryEngine`）とディスクの両方がこれを通ります。置き場所を足すときは、同じテストに通します。
+- 変更・招待・案件の保存先は `CollabStore`（`server/collab/store.ts`）で差し替えます。サーバー本体、権限の確認、画像の受け渡しと使われない画像の掃除は、この interface だけを使います。SQLite に置く実装は `server/collab/sqliteStore.ts` で、どの保存先を使うかは `server/collab/cli.ts` だけが決めます。`server/collab/` で `node:sqlite` を import できるのは、`npm run check:collab-imports` が許可するファイルだけです。
 - 1 つのデータのフォルダは、1 台のサーバーだけで使います。複数のサーバーで同じ案件を扱う構成には対応していません。
 - サーバーは暗号化しない WebSocket（`ws://`）で待ち受けます。手元のネットワークの外から使うときは、手前の reverse proxy で TLS を終端し、`invite` の `--server` に `wss://` の URL を渡します。
 - 参加リンクには招待の token が入っています。アプリは token をブラウザに保存してアドレスから外し、次からは `#/s/<案件 id>` だけで開きます。サーバーには token の hash だけを保存し、ログにも出しません。
