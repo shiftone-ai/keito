@@ -26,6 +26,7 @@ import { SEQUENCE_SAMPLE } from './sequence';
 import { BOARD_ID, readBoard } from './load';
 import { docBounds, nodeRect, snap } from './geometry';
 import { allIds, freshId, prefixOf, randomId } from './ids';
+import { mineOnto } from './mine';
 import { makeNode } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
@@ -123,6 +124,8 @@ export interface State {
   doc: Doc;
   past: Doc[];
   future: Doc[];
+  /** The undo steps left by reading in the version written elsewhere (see resolveConflict): what was changed here, on that version. The first of `past`, unless undone since. */
+  reloaded: Doc[];
   boards: BoardInfo[];
   selection: string[];
   /** What a search on the board found: shown as it is while the rest fades; null when not searching. */
@@ -322,6 +325,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       doc: emptyDoc(),
       past: [],
       future: [],
+      reloaded: [],
       boards: [],
       selection: [],
       found: null,
@@ -496,7 +500,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         snapBase = doc;
         baseKept = doc === viewing.doc;
         // The old drawing becomes the board (and is saved); undo brings back what it replaced.
-        sharing(() => set({ doc: { ...doc, revisions: before.revisions }, viewing: null, past: [before], future: [], selection: [], editing: null }));
+        sharing(() => set({ doc: { ...doc, revisions: before.revisions }, viewing: null, past: [before], future: [], reloaded: [], selection: [], editing: null }));
       }),
       deleteRevision: (id) => void inStore(async (b) => {
         if (get().viewing) return;
@@ -590,12 +594,17 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           }
           const fresh = await b.load(mine.id);
           if (!current() || !fresh) return;
+          const base = fitLegends(save.stored() ?? fresh);
           save.setStored(fresh);
           const shown = fitLegends(fresh);
-          // This page's version (edits made during the read included) stays one undo away, should it be wanted after all.
+          // What was changed on this page (during the read included) stays one undo away, on the version read in: it never takes back what was changed there.
+          const here = get().doc;
+          const steps = fingerprint(here) === fingerprint(base) ? [] : [mineOnto(base, here, shown)];
+          // So does what was changed before earlier ones were read in, if not undone since.
+          steps.unshift(...stillReloaded(get()).map((d) => mineOnto(base, d, shown)));
           unsent.clear();
           letGo++;
-          adopt(shown, () => set({ doc: shown, past: [get().doc], future: [], selection: selectedOn(shown), saving: 'saved' }));
+          adopt(shown, () => set({ doc: shown, past: steps, future: [], reloaded: steps, selection: selectedOn(shown), saving: 'saved' }));
           void readProject();
         }),
       linkTo: (nodeId, to) =>
@@ -948,7 +957,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     resetSession(doc, shown);
     target = localTarget;
     const back = edits.takeUp(shown);
-    set({ doc: shown, viewing: null, past: back?.past ?? [], future: back?.future ?? [], selection: [], editing: null, others: [], placing: null, saving: 'saved', saveError: null, collab: null });
+    set({ doc: shown, viewing: null, past: back?.past ?? [], future: back?.future ?? [], reloaded: back?.reloaded ?? [], selection: [], editing: null, others: [], placing: null, saving: 'saved', saveError: null, collab: null });
     showAddress(doc.id);
     if (back) set({ view: back.view });
     else frame(useStore.getState().fit);
@@ -1246,6 +1255,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let letGo = 0;
   /** The board as it is after taking in from the others alone: unsaved, but with no edit of the user's in it. */
   let taken: Doc | null = null;
+  /** Which of the undo steps are still those left by reading in the version written elsewhere (see State.reloaded); undone and redone, a step is a copy, its shared devices marked as changed anew. */
+  function stillReloaded({ past, reloaded }: State): Doc[] {
+    const print = (d: Doc): string => fingerprint({ ...d, nodes: d.nodes.map((n) => ('sharedAt' in n ? { ...n, sharedAt: 0 } : n)) });
+    return past.filter((d, i) => reloaded[i] && (d === reloaded[i] || print(d) === print(reloaded[i])));
+  }
   let sharingNow = false;
   /** Changes made by sharing itself (taking in, linking): no edit of the shared particulars. */
   function sharing(fn: () => void): void {
@@ -1363,7 +1377,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (next === s.doc) return;
     const doc = fitLegends(next);
     const fix = (d: Doc): Doc => takeNews(d, s.doc, doc);
-    const put = () => sharing(() => set({ doc, past: s.past.map(fix), future: s.future.map(fix) }));
+    const put = () => sharing(() => set({ doc, past: s.past.map(fix), future: s.future.map(fix), reloaded: s.reloaded.map(fix) }));
     if (s.doc !== save.stored() && s.doc !== taken) return put();
     taken = doc;
     // Nothing for the history either, unless edits made here are still to be kept in it.
@@ -1646,9 +1660,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     adopt(shown, () => {
       // The history was made on the version just replaced: undoing into it would write that old
       // version back over what was saved elsewhere. It starts over from the version read in, unless
-      // that has nothing new but shared devices, which the history takes in.
-      const steps = (list: Doc[]): Doc[] => (alikeButShared(s.doc, shown) ? list.map((d) => takeNews(d, s.doc, shown)) : []);
-      set((now) => ({ doc: shown, selection: selectedOn(shown), past: steps(now.past), future: steps(now.future), saving: 'saved' }));
+      // that has nothing new but shared devices, which the history takes in. What was changed here
+      // before the last version was read in is made to this one in its turn.
+      const news = (list: Doc[]): Doc[] => (alikeButShared(s.doc, shown) ? list.map((d) => takeNews(d, s.doc, shown)) : []);
+      const again = s.past.length > 0 && stillReloaded(s).length === s.past.length;
+      const past = again ? s.past.map((d) => mineOnto(s.doc, d, shown)) : news(s.past);
+      set({ doc: shown, selection: selectedOn(shown), past, future: news(s.future), reloaded: again ? past : news(s.reloaded), saving: 'saved' });
     });
     reconcile();
   }

@@ -18,7 +18,7 @@ export interface EditsHost {
 }
 
 /** The undo steps of a board left for another tab, and where it was looked at. */
-export type KeptSteps = Pick<State, 'past' | 'future' | 'view'>;
+export type KeptSteps = Pick<State, 'past' | 'future' | 'reloaded' | 'view'>;
 
 export interface LocalEdits extends Edits {
   /** The steps kept for a board shown again, if it is still the drawing it was left as but for what it shares with others; taken up once. */
@@ -76,7 +76,7 @@ export function localEdits(host: EditsHost): LocalEdits {
       }),
     keepSteps(was) {
       // Where an older state was looked at is not where the board was.
-      kept.set(was.doc.id, { past: was.past, future: was.future, view: was.viewing?.view ?? was.view, doc: was.doc });
+      kept.set(was.doc.id, { past: was.past, future: was.future, reloaded: was.reloaded, view: was.viewing?.view ?? was.view, doc: was.doc });
     },
     takeUp(doc) {
       const back = kept.get(doc.id);
@@ -84,7 +84,7 @@ export function localEdits(host: EditsHost): LocalEdits {
       if (!back || fingerprint(back.doc) === fingerprint(doc)) return back ?? null;
       if (!alikeButShared(back.doc, doc)) return null;
       const news = (step: Doc): Doc => takeNews(step, back.doc, doc);
-      return { past: back.past.map(news), future: back.future.map(news), view: back.view };
+      return { past: back.past.map(news), future: back.future.map(news), reloaded: back.reloaded.map(news), view: back.view };
     },
     clear: () => kept.clear(),
     // The field typed into holds the text until it is written whole (see TextEditor in Canvas.tsx).
