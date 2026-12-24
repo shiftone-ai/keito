@@ -10,7 +10,7 @@ import { STRONG } from '../model/signals';
 import { kindOf } from '../model/kinds';
 import { lookingNote, lookingOnly } from '../collab/role';
 import { NOT_TAKEN } from '../collab/scope';
-import { type Placing, boardScope, duplicateInPlace, say, storeImage, takesIn, shownDoc, useStore } from '../model/store';
+import { type Placing, drawingScope, duplicateInPlace, say, storeImage, takesIn, shownDoc, useStore } from '../model/store';
 import { type Doc, type EdgeEnd, type Node, type Pt, type Rect, hasText } from '../model/types';
 import { isImageFile, readImageFile } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
@@ -174,37 +174,66 @@ function dropBox(p: Pt): void {
   casual = insertNode('rect', p);
 }
 
+/** For a picture being read for the drawing on screen: whether it was called off meanwhile, the user told why. */
+function pictureScope(what: string): () => boolean {
+  const calledOff = drawingScope();
+  return () => {
+    const why = calledOff();
+    if (why) say(`${why}ため、${what}を取り消しました`);
+    return !!why;
+  };
+}
+
 /**
  * Embed pictures (PNG / JPEG / GIF / WebP / SVG), side by side around `at` or the view centre. Once
- * the board is left for another, the rest are called off; those already on it stay there.
+ * the board is left for another, or an older state of it is opened, the rest are called off; those
+ * already on it stay there.
  */
 export async function insertImages(files: File[], at?: Pt): Promise<void> {
-  const current = boardScope();
-  const calledOff = (): void => say('ボードが切り替わったため、まだ追加していない画像の追加を取り消しました');
+  const calledOff = pictureScope('まだ追加していない画像の追加');
   const p = at ?? viewCenter();
   const ids: string[] = [];
   let x = p.x;
   for (const file of files.filter(isImageFile)) {
     try {
       const img = await readImageFile(file);
-      if (!current()) return calledOff();
+      if (calledOff()) return;
       // On disk the picture goes into the board's folder; the node only keeps a reference.
       img.src = await storeImage(img.src);
-      if (!current()) return calledOff();
+      if (calledOff()) return;
       const s = st();
-      const n = makeImage(allIds(shownDoc(s)), img, x, p.y);
+      const n = makeImage(allIds(s.doc), img, x, p.y);
       x += n.w + 20;
       s.mutate((d) => ({ ...d, nodes: [...d.nodes, n] }));
       ids.push(n.id);
     } catch (e) {
       // Left meanwhile, the board may fail to keep the picture: it is called off all the same.
-      if (!current()) return calledOff();
+      if (calledOff()) return;
       void tell(`${file.name}: ${e instanceof Error ? e.message : e}`);
     }
   }
   if (ids.length) {
     st().select(ids);
     st().setTool('select');
+  }
+}
+
+/** Put another picture in the place of the one on image node `id`; called off as adding one is (see insertImages). */
+export async function replaceImage(id: string, file: File): Promise<void> {
+  const calledOff = pictureScope('画像の差し替え');
+  try {
+    const img = await readImageFile(file);
+    if (calledOff()) return;
+    const src = await storeImage(img.src);
+    if (calledOff()) return;
+    const n = st().doc.nodes.find((x) => x.id === id);
+    if (n?.type !== 'image') return;
+    // Keep the width the picture already has on the board; follow the new proportions. Its name
+    // stays where a name is not set whole (a shared board): a new one would have the whole change refused.
+    st().updateNode(id, { src, ...(takesIn(st())('rewriting') ? { text: img.name } : {}), h: Math.round((n.w * img.h) / img.w) });
+  } catch (e) {
+    if (calledOff()) return;
+    void tell(e instanceof Error ? e.message : String(e));
   }
 }
 

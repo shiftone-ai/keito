@@ -247,6 +247,17 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const ticket = shownBoards;
     return () => active() && ticket === shownBoards;
   }
+  /** Older states put on screen so far. */
+  let shownStates = 0;
+  /**
+   * What called off adding to the drawing on screen, in words for the user, or null while nothing
+   * has: the board was left, or an older state of it opened, gone back from since or not.
+   */
+  function drawingScope(): () => string | null {
+    const current = boardScope();
+    const ticket = shownStates;
+    return () => (!current() ? 'ボードを切り替えた' : useStore.getState().viewing || ticket !== shownStates ? '履歴を表示した' : null);
+  }
   let unwatch: (() => void) | undefined;
   const cleanups: (() => void)[] = [];
   function frame(fn: () => void): void {
@@ -460,6 +471,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (superseded()) return;
         // A state whose drawing is gone (an entry from an older copy of the board) says so plainly.
         if (!snap) return void tell('この時点の図が見つかりませんでした（図のファイルが残っていません）。');
+        shownStates++;
         // On screen the old drawing carries the history up to its own entry, as its sheet would have.
         set((s) => ({ viewing: { entry: all[i], doc: { ...snap, id: base.id, revisions: all.slice(0, i + 1) }, view: s.viewing?.view ?? s.view }, selection: [], editing: null }));
         frame(get().fit);
@@ -627,7 +639,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     };
   });
 
-  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
+  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (reading !== 'done' || pushTimer !== undefined || rereadTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
   const edits = localEdits({ get: useStore.getState, set, checkpoint });
 
   /** The target of a board in this machine's store (see show): the boards folder, or this browser. */
@@ -923,6 +935,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     clearTimeout(rereadTimer);
     rereadTimer = undefined;
     rereads = 0;
+    reading = 'pending';
     unsent.clear();
     taken = null;
     clearTimeout(projectTimer);
@@ -1125,6 +1138,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function beforeFlush(): Promise<void> {
     const current = scope();
     if (keeping) await keeping.catch(() => {});
+    // Edits of shared things can only go to boards that are known.
+    if (current() && unsent.size && reading !== 'done') await target.local?.readProject();
     // One more try now for a board that could not be written.
     if (current() && rereadTimer !== undefined) await push();
     while (current() && (pushTimer !== undefined || othersInFlight)) await (pushTimer === undefined ? othersWritten : push());
@@ -1257,6 +1272,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   }
 
   let projectRead = 0;
+  /** How far the other boards of the project are read, 'failed' with some left out: until all are, none missing an edit made here says nothing. */
+  let reading: 'pending' | 'failed' | 'done' = 'pending';
   async function readProject(): Promise<void> {
     const b = backend;
     const current = scope();
@@ -1265,16 +1282,22 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const project = doc.meta.project?.trim();
     const ticket = ++projectRead;
     const others: Doc[] = [];
+    let failed = false;
     if (project)
       for (const info of useStore.getState().boards) {
         if (info.id === doc.id || (info.project ?? '').trim() !== project) continue;
-        const d = await b.load(info.id).catch(() => null);
+        const d = await b.load(info.id).catch(() => {
+          failed = true;
+          return null;
+        });
         if (!current()) return;
         if (d && (d.meta.project ?? '').trim() === project) others.push(d);
       }
     // Another board opened (or another read started) meanwhile: this one is out of date.
     if (!current() || ticket !== projectRead || useStore.getState().doc.id !== doc.id) return;
+    reading = failed ? 'failed' : 'done';
     set({ others });
+    if (failed && unsent.size) rereadLater();
     reconcile();
   }
 
@@ -1438,7 +1461,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // The list may have been read anew meanwhile: only the boards seen here change in it.
     const found = (d: Doc | null | undefined): d is Doc => !!d;
     set((st) => ({ others: st.others.map((d) => (seen.has(d.id) ? seen.get(d.id) : d)).filter(found) }));
-    if (failed) return rereadLater();
+    if (failed || reading === 'failed') return rereadLater();
+    if (reading === 'pending') return;
     rereads = 0;
     const copies = catalog([...seen.values()].filter(found));
     for (const [key, edit] of sent)
@@ -1476,6 +1500,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   function followProject(s: State, prev: State): void {
     if (s.doc.id !== prev.doc.id || (s.doc.meta.project ?? '') === (prev.doc.meta.project ?? '')) return;
     projectRead++;
+    reading = 'pending';
     clearTimeout(projectTimer);
     projectTimer = window.setTimeout(() => void readProject(), 600);
   }
@@ -1749,12 +1774,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     let carried: Carried | null = null;
     const { pictures } = copied;
     if (pictures && pictures.home !== useStore.getState().collab?.pictures.home && copied.nodes.some(pictureOf)) {
-      const current = boardScope();
-      const here = (): boolean => current() && !useStore.getState().viewing;
+      const calledOff = drawingScope();
       // Checked before each is kept too: the board on screen by then would be given pictures it has no use for.
-      carried = await carryPictures(copied.nodes, pictures, async (dataUrl) => (here() ? storeImage(dataUrl) : dataUrl));
+      carried = await carryPictures(copied.nodes, pictures, async (dataUrl) => (calledOff() ? dataUrl : storeImage(dataUrl)));
       if (!active()) return;
-      if (!here()) return say('ボードを切り替えたため、貼り付けを取りやめました');
+      if (calledOff()) return say(`${calledOff()}ため、貼り付けを取りやめました`);
     }
     const s = useStore.getState();
     const offset = pasteShift(copied.nodes, s.view);
@@ -1896,12 +1920,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;
