@@ -246,6 +246,17 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const ticket = shownBoards;
     return () => active() && ticket === shownBoards;
   }
+  /** Older states put on screen so far. */
+  let shownStates = 0;
+  /**
+   * What called off adding to the drawing on screen, in words for the user, or null while nothing
+   * has: the board was left, or an older state of it opened, gone back from since or not.
+   */
+  function drawingScope(): () => string | null {
+    const current = boardScope();
+    const ticket = shownStates;
+    return () => (!current() ? 'ボードを切り替えた' : useStore.getState().viewing || ticket !== shownStates ? '履歴を表示した' : null);
+  }
   let unwatch: (() => void) | undefined;
   const cleanups: (() => void)[] = [];
   function frame(fn: () => void): void {
@@ -459,6 +470,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (superseded()) return;
         // A state whose drawing is gone (an entry from an older copy of the board) says so plainly.
         if (!snap) return void tell('この時点の図が見つかりませんでした（図のファイルが残っていません）。');
+        shownStates++;
         // On screen the old drawing carries the history up to its own entry, as its sheet would have.
         set((s) => ({ viewing: { entry: all[i], doc: { ...snap, id: base.id, revisions: all.slice(0, i + 1) }, view: s.viewing?.view ?? s.view }, selection: [], editing: null }));
         frame(get().fit);
@@ -1745,12 +1757,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     let carried: Carried | null = null;
     const { pictures } = copied;
     if (pictures && pictures.home !== useStore.getState().collab?.pictures.home && copied.nodes.some(pictureOf)) {
-      const current = boardScope();
-      const here = (): boolean => current() && !useStore.getState().viewing;
+      const calledOff = drawingScope();
       // Checked before each is kept too: the board on screen by then would be given pictures it has no use for.
-      carried = await carryPictures(copied.nodes, pictures, async (dataUrl) => (here() ? storeImage(dataUrl) : dataUrl));
+      carried = await carryPictures(copied.nodes, pictures, async (dataUrl) => (calledOff() ? dataUrl : storeImage(dataUrl)));
       if (!active()) return;
-      if (!here()) return say('ボードを切り替えたため、貼り付けを取りやめました');
+      if (calledOff()) return say(`${calledOff()}ため、貼り付けを取りやめました`);
     }
     const s = useStore.getState();
     const offset = pasteShift(copied.nodes, s.view);
@@ -1892,12 +1903,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;
