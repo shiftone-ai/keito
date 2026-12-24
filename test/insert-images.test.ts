@@ -35,7 +35,7 @@ const svg = (name: string): File => new File([`<svg xmlns="http://www.w3.org/200
 /** The page's editor on board A of a folder that has B too. */
 async function open() {
   const { defaultSession: session, useStore } = await import('../src/model/store');
-  const { insertImages } = await import('../src/canvas/Canvas');
+  const { insertImages, replaceImage } = await import('../src/canvas/Canvas');
   const { backend, box } = versionedDisk(['aaa', 'bbb'].map((id) => ({ ...blank(id), meta: { title: id, project: '' } })));
   backend.assets = true;
   backend.putAsset = (board) => new Promise((resolve) => writing.push({ board, done: () => resolve(`asset:${writing.length}.svg`) }));
@@ -68,7 +68,17 @@ async function open() {
       expect(s().notice).toBeTruthy();
     };
   };
-  return { session, s, box, insertImages, images, go, decoded, reachWrite, written, settleHere };
+  /** An older state of the board on screen in place of it, as opened from its history. */
+  const lookBack = async () => {
+    backend.loadRevision = async (id) => blank(id);
+    s().nameState('v1');
+    await until(() => !!s().doc.revisions?.length, 5_000, 'the state to be kept');
+    return async () => {
+      s().viewRevision(s().doc.revisions![0].id);
+      await until(() => !!s().viewing, 5_000, 'the older state to open');
+    };
+  };
+  return { session, s, box, insertImages, replaceImage, lookBack, images, go, decoded, reachWrite, written, settleHere };
 }
 
 /** `open`, with a shared project of two boards to join. */
@@ -176,5 +186,99 @@ describe('adding pictures', () => {
       untouched();
       await e.go(other);
     }
+  });
+
+  it('is called off by an older state of the board opened from its history', async () => {
+    const e = await open();
+    const view = await e.lookBack();
+    const adding = e.insertImages([svg('1')]);
+    await e.reachWrite();
+    await view();
+    const untouched = e.settleHere();
+    e.written();
+    await adding;
+    untouched();
+    e.s().exitRevision();
+    expect(e.images()).toEqual([]);
+  });
+
+  it('stays called off once the user is back from that state', async () => {
+    const e = await open();
+    const view = await e.lookBack();
+    const adding = e.insertImages([svg('1')]);
+    await e.reachWrite();
+    await view();
+    e.s().exitRevision();
+    const untouched = e.settleHere();
+    e.written();
+    await adding;
+    untouched();
+    expect(e.images()).toEqual([]);
+  });
+});
+
+describe('replacing a picture', () => {
+  /** `open`, with a picture of the same id on both boards. */
+  async function openWithPictures() {
+    const e = await open();
+    for (const id of ['bbb', 'aaa']) {
+      await e.go(id);
+      e.s().mutate((d) => ({ ...d, nodes: [{ id: 'i1', type: 'image', x: 0, y: 0, w: 80, h: 80, text: id, src: `asset:${id}.svg` }] }));
+    }
+    const picture = () => e.s().doc.nodes.find((n) => n.id === 'i1');
+    return { ...e, picture };
+  }
+
+  it('puts the new one in its place, as wide as before', async () => {
+    const e = await openWithPictures();
+    const replacing = e.replaceImage('i1', svg('new'));
+    await e.reachWrite();
+    e.written();
+    await replacing;
+    expect(e.picture()).toMatchObject({ src: 'asset:0.svg', text: 'new', w: 80, h: 40 });
+  });
+
+  it('is called off by another board opened meanwhile, whose own picture stays', async () => {
+    const e = await openWithPictures();
+    const replacing = e.replaceImage('i1', svg('new'));
+    await e.reachWrite();
+    await e.go('bbb');
+    const untouched = e.settleHere();
+    e.written();
+    await replacing;
+    untouched();
+    expect(e.picture()).toMatchObject({ src: 'asset:bbb.svg', text: 'bbb' });
+    await e.go('aaa');
+    expect(e.picture()).toMatchObject({ src: 'asset:aaa.svg', text: 'aaa' });
+  });
+
+  it('is called off by an older state of the board opened from its history', async () => {
+    const e = await openWithPictures();
+    const view = await e.lookBack();
+    const replacing = e.replaceImage('i1', svg('new'));
+    await e.reachWrite();
+    await view();
+    const untouched = e.settleHere();
+    e.written();
+    await replacing;
+    untouched();
+    e.s().exitRevision();
+    expect(e.picture()).toMatchObject({ src: 'asset:aaa.svg' });
+  });
+
+  it('stays called off once the board is gone back to that state', async () => {
+    const e = await openWithPictures();
+    const view = await e.lookBack();
+    const replacing = e.replaceImage('i1', svg('new'));
+    await e.reachWrite();
+    await view();
+    e.s().restoreRevision();
+    await until(() => !e.s().viewing, 5_000, 'the board to go back');
+    e.s().mutate((d) => ({ ...d, nodes: [{ id: 'i1', type: 'image', x: 0, y: 0, w: 80, h: 80, text: 'then', src: 'asset:then.svg' }] }));
+    const untouched = e.settleHere();
+    e.written();
+    await replacing;
+    untouched();
+    expect(e.picture()).toMatchObject({ src: 'asset:then.svg', text: 'then' });
   });
 });

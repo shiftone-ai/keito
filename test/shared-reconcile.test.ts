@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Doc } from '../src/model/types';
+import type { DeviceNode, Doc } from '../src/model/types';
 import { board, editorWindows, pc, shared, wait } from './windows';
 
 const start = editorWindows();
@@ -31,6 +31,24 @@ describe('a shared device edited on one board', () => {
     busy = false;
     await wait(10_000);
     expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
+  });
+
+  it('reaches a board that could not be read at first', async () => {
+    const w = await start(board('aaa'), board('bbb'), board('ccc'));
+    const load = w.backend.load;
+    let busy = true;
+    vi.spyOn(w.backend, 'load').mockImplementation(async (id) => {
+      if (id === 'ccc' && busy) throw new Error('busy');
+      return load(id);
+    });
+    w.s().openBoard('bbb');
+    await wait(500);
+    w.s().updateNode('n1', { text: 'new' });
+    await wait(5000);
+    expect(w.names('aaa', 'bbb', 'ccc')).toEqual(['new', 'new', 'old']);
+    busy = false;
+    await wait(20_000);
+    expect(w.names('aaa', 'bbb', 'ccc')).toEqual(['new', 'new', 'new']);
   });
 
   it('stays off the boards of the project just left', async () => {
@@ -75,6 +93,18 @@ describe('a shared device edited on one board', () => {
     busy = false;
     expect(w.closing()).toBe(true);
     await wait(100);
+    expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
+  });
+
+  it('is asked about when the page closes before the other boards are read, and reaches them', async () => {
+    const w = await start(board('aaa'), board('bbb'));
+    w.box.delay = 1000;
+    w.s().openBoard('bbb');
+    await wait(1100);
+    w.s().updateNode('n1', { text: 'new' });
+    await wait(900);
+    expect(w.closing()).toBe(true);
+    await wait(4000);
     expect(w.names('aaa', 'bbb')).toEqual(['new', 'new']);
   });
 
@@ -150,6 +180,13 @@ describe('one device shown in two windows', () => {
     expect(pc(other().doc)?.text).toBe('new');
   });
 
+  /** Whether a window asked, its own edit still on its screen; else both edits are on both boards. */
+  const nothingLost = (w: Awaited<ReturnType<typeof start>>, windows: [() => ReturnType<typeof w.s>, Partial<DeviceNode>][]) => {
+    const asking = windows.filter(([s]) => s().saving === 'conflict');
+    for (const [s, edit] of asking) expect(pc(s().doc)).toMatchObject(edit);
+    if (!asking.length) for (const id of ['aaa', 'bbb']) for (const [, edit] of windows) expect(pc(w.file(id))).toMatchObject(edit);
+  };
+
   it.each([0, 50, 150, 250, 300, 700])('loses neither of two edits %i ms apart without a question', async (gap) => {
     const w = await start(board('aaa'), board('bbb'));
     const other = await w.windowOn('bbb');
@@ -157,9 +194,20 @@ describe('one device shown in two windows', () => {
     await wait(gap);
     other().updateNode('n1', { ip: 'new' });
     await wait(8000);
-    const asked = [w.s(), other()].some((s) => s.saving === 'conflict');
-    const whole = ['aaa', 'bbb'].every((id) => pc(w.file(id))?.text === 'new' && pc(w.file(id))?.ip === 'new');
-    expect(asked || whole).toBe(true);
+    nothingLost(w, [[w.s, { text: 'new' }], [other, { ip: 'new' }]]);
+  });
+
+  it.each([{ text: 'theirs' }, { ip: 'theirs' }])('loses neither of two edits without a question while the other boards are still being read (%o)', async (theirs) => {
+    const w = await start(board('aaa'), board('bbb'));
+    const other = await w.windowOn('aaa');
+    w.box.delay = 1000;
+    w.s().openBoard('bbb');
+    await wait(1100);
+    w.s().updateNode('n1', { text: 'mine' });
+    await wait(100);
+    other().updateNode('n1', theirs);
+    await wait(15_000);
+    nothingLost(w, [[w.s, { text: 'mine' }], [other, theirs]]);
   });
 
   it('takes the version of the window told to keep its own, on every board', async () => {
