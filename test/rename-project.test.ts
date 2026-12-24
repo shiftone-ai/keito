@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Entry } from '../src/model/shared';
+import type { State } from '../src/model/store';
 import type { DeviceNode, Doc } from '../src/model/types';
 import { blank } from './helpers';
 import { stubPage, versionedDisk } from './page';
 
 const device = (): DeviceNode => ({ id: 'n1', type: 'device', x: 0, y: 0, w: 160, h: 0, text: 'old', maker: '', model: '', category: '', note: '', ports: [], shared: 'k', sharedAt: 1 });
-const board = (id: string): Doc => ({ ...blank(id), meta: { title: id, project: 'P' }, nodes: [device()] });
+const board = (id: string): Doc => ({ ...blank(id), meta: { title: id, project: 'P' }, nodes: [device(), { ...device(), id: 'n2', shared: undefined, sharedAt: undefined }] });
 
 /** Boards of the project P, the first on screen, on a disk where each write takes a while. */
 async function project(ids: string[], saveDelay: number) {
@@ -28,9 +30,9 @@ describe('renaming a project whose boards take a while to write', () => {
   });
 
   it.each([
-    ['being written', 'ccc'],
-    ['still to be written', 'ddd'],
-  ])('renames a board opened while it is %s, and keeps the new name at its next edit', async (_, id) => {
+    ['is being written', 'ccc'],
+    ['is still to be written', 'ddd'],
+  ])('renames a board opened midway, read while it %s, and keeps the new name at its next edit', async (_, id) => {
     const p = await project(['aaa', 'bbb', 'ccc', 'ddd'], 300);
     open.push(p.session);
     p.state().renameProject('P', 'Q');
@@ -58,6 +60,33 @@ describe('renaming a project whose boards take a while to write', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(p.device('bbb').x).toBe(90);
     expect([p.project('bbb'), p.project('ccc')]).toEqual(['Q', 'Q']);
+  });
+
+  it('writes a shared device edited just before its board is deleted to all the others or none', async () => {
+    const p = await project(['aaa', 'bbb', 'ccc', 'ddd'], 300);
+    open.push(p.session);
+    p.state().renameProject('P', 'Q');
+    await vi.advanceTimersByTimeAsync(10);
+    p.state().updateNode('n1', { text: 'new' });
+    p.state().deleteBoard('aaa');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(p.state().doc.id).toBe('bbb');
+    expect(new Set(['bbb', 'ccc', 'ddd'].map((id) => p.device(id).text)).size).toBe(1);
+  });
+
+  it.each([
+    ['linked to', (s: State, to: Entry) => s.linkTo('n2', to)],
+    ['run on', (s: State, to: Entry) => s.runOn('n2', to)],
+  ])('renames a board one of whose devices is %s meanwhile', async (_, act) => {
+    const p = await project(['aaa', 'bbb', 'ccc', 'ddd'], 300);
+    open.push(p.session);
+    const node = p.state().others.find((d) => d.id === 'bbb')!.nodes[1] as DeviceNode;
+    p.state().renameProject('P', 'Q');
+    await vi.advanceTimersByTimeAsync(10);
+    act(p.state(), { board: 'bbb', boardTitle: 'bbb', kind: 'system', node });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(p.projects()).toEqual(['Q', 'Q', 'Q', 'Q']);
+    expect((p.box.kept.get('bbb')!.doc.nodes[1] as DeviceNode).shared).toBeTruthy();
   });
 
   it.each([

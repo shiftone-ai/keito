@@ -656,7 +656,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const request = { id };
       loading = request;
       try {
-        await othersWritten;
+        while (othersInFlight) await othersWritten;
         if (!current() || loading !== request) return;
         let next: Doc | null = null;
         for (const info of boards) {
@@ -1222,18 +1222,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       return key;
     }
     try {
-      const d = await b.load(entry.board);
-      if (!current()) return null;
-      const n = d?.nodes.find((x) => x.id === entry.node.id);
-      if (!d || !n || n.type !== 'device') return null;
-      let next = d;
-      if (!n.shared) {
-        next = { ...d, nodes: d.nodes.map((x) => (x.id === n.id ? { ...x, shared: key, sharedAt: Date.now() } : x)) };
-        await b.save(next);
-      }
-      if (!current()) return null;
+      const next = await inTurn(async () => {
+        const d = await b.load(entry.board);
+        const n = d?.nodes.find((x) => x.id === entry.node.id);
+        if (!current() || !d || n?.type !== 'device') return null;
+        if (n.shared) return d;
+        const given: Doc = { ...d, nodes: d.nodes.map((x) => (x.id === n.id ? { ...x, shared: key, sharedAt: Date.now() } : x)) };
+        await b.save(given);
+        return given;
+      });
+      if (!current() || !next) return null;
       set((st) => ({ others: st.others.map((o) => (o.id === next.id ? next : o)) }));
-      return (next.nodes.find((x) => x.id === n.id) as ShareNode).shared ?? null;
+      return (next.nodes.find((x) => x.id === entry.node.id) as ShareNode).shared ?? null;
     } catch (e) {
       if (!current()) return null;
       // The other board could not be written (changed elsewhere just now …): that is not this board's conflict.
@@ -1248,14 +1248,15 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   let othersWritten: Promise<void> = Promise.resolve();
   let othersInFlight = 0;
   /**
-   * Run a write to boards not on screen (shared things, a project's new name) once those sent before
-   * it are done: each reads the boards as the one before left them. The board on screen is not left
-   * until they are (see beforeFlush), so none is opened as it was before a write still under way.
+   * Run a write to boards not on screen (shared things and their keys, a project's new name) once
+   * those sent before it are done: each reads the boards as the one before left them. The board on
+   * screen is not left until they are (see beforeFlush), so none is opened as it was before a write
+   * still under way.
    */
-  function inTurn(write: () => Promise<void>): Promise<void> {
+  function inTurn<T>(write: () => Promise<T>): Promise<T> {
     othersInFlight++;
     const done = othersWritten.then(write).finally(() => othersInFlight--);
-    othersWritten = done.catch(() => {});
+    othersWritten = done.then(() => {}, () => {});
     return done;
   }
 
