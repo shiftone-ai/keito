@@ -5,13 +5,14 @@ import { type ProjectSeed, SCHEMA, seedProject } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
 import type { Doc } from '../../src/model/types';
 
-const digest = (token: string): string => createHash('sha256').update(token).digest('hex');
+const digest = (of: string | Uint8Array): string => createHash('sha256').update(of).digest('hex');
 const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'editor');
 
 /**
  * The collaboration server's SQLite file. A project's Yjs state is the binary as last compacted plus
- * the edits stored since, each under the op id it was committed with. A project exists only once it
- * has been initialized (`initProject`): an empty or unknown document is never taken for a new one.
+ * the edits stored since. The op id each edit was committed with is kept, with the digest of the edit,
+ * after the edit is compacted too: an id stays that edit's. A project exists only once it has been
+ * initialized (`initProject`): an empty or unknown document is never taken for a new one.
  * A deleted project keeps its row and its state, marked `deleted_at`, until it is restored.
  * A grant is an invite to one project, with its role: it keeps only the hash of its secret, and stays,
  * marked `revoked_at`, once revoked. A picture of a project found to be used by no board is marked
@@ -40,6 +41,7 @@ export function openStore(file: string) {
       project TEXT NOT NULL REFERENCES projects(id),
       op TEXT NOT NULL,
       saved_at TEXT NOT NULL,
+      digest TEXT,
       PRIMARY KEY (project, op)
     );
     CREATE TABLE IF NOT EXISTS grants (
@@ -66,6 +68,8 @@ export function openStore(file: string) {
   // Grants made before there were viewers were editors'.
   addColumn('grants', 'role', "TEXT NOT NULL DEFAULT 'editor'");
   addColumn('grants', 'revoked_at', 'TEXT');
+  // Left null for the ops stored before there were digests: what they stored is not known (see commit).
+  addColumn('ops', 'digest', 'TEXT');
 
   function inTransaction<T>(fn: () => T): T {
     db.exec('BEGIN IMMEDIATE');
@@ -95,9 +99,10 @@ export function openStore(file: string) {
     unmarkDeleted: db.prepare('UPDATE projects SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL'),
     state: db.prepare('SELECT state FROM projects WHERE id = ?'),
     edits: db.prepare('SELECT data FROM updates WHERE project = ? ORDER BY seq'),
-    known: db.prepare('SELECT 1 FROM ops WHERE project = ? AND op = ?'),
+    op: db.prepare('SELECT digest FROM ops WHERE project = ? AND op = ?'),
     addEdit: db.prepare('INSERT INTO updates (project, data) VALUES (?, ?)'),
-    addOp: db.prepare('INSERT INTO ops (project, op, saved_at) VALUES (?, ?, ?)'),
+    addOp: db.prepare('INSERT INTO ops (project, op, saved_at, digest) VALUES (?, ?, ?, ?)'),
+    setDigest: db.prepare('UPDATE ops SET digest = ? WHERE project = ? AND op = ?'),
     setState: db.prepare('UPDATE projects SET state = ? WHERE id = ?'),
     dropEdits: db.prepare('DELETE FROM updates WHERE project = ?'),
     unused: db.prepare('SELECT name, found_at FROM unused_pictures WHERE project = ?'),
@@ -188,18 +193,24 @@ export function openStore(file: string) {
     },
 
     /**
-     * Store a committed edit once: 'known' when this op id was stored before, 'deleted' (not stored) for
-     * a deleted project. `refusal`, run in the same transaction as the write (no revoke comes between),
-     * says why the edit may not be stored, if it may not: it is then returned, and nothing stored.
+     * Store a committed edit once: 'known' when it was stored before under this op id, 'mismatch' (not
+     * stored) when another edit was, 'deleted' (not stored) for a deleted project. Under an op id kept
+     * without a digest there is no telling whether this edit is the one stored: it is stored, again if
+     * it is (which changes nothing in the project), and the id is its from then on. `refusal`, run in the
+     * same transaction as the write (no revoke comes between), says why the edit may not be stored, if
+     * it may not: it is then returned, and nothing stored.
      */
-    commit<R extends string>(project: string, op: string, update: Uint8Array, refusal: () => R | null = () => null): 'stored' | 'known' | 'deleted' | R {
+    commit<R extends string>(project: string, op: string, update: Uint8Array, refusal: () => R | null = () => null): 'stored' | 'known' | 'mismatch' | 'deleted' | R {
       return inTransaction(() => {
         const refused = refusal();
         if (refused) return refused;
         if (isDeleted(project)) return 'deleted';
-        if (sql.known.get(project, op)) return 'known';
+        const sent = digest(update);
+        const kept = sql.op.get(project, op);
+        if (kept?.digest) return kept.digest === sent ? 'known' : 'mismatch';
         sql.addEdit.run(project, update);
-        sql.addOp.run(project, op, now());
+        if (kept) sql.setDigest.run(sent, project, op);
+        else sql.addOp.run(project, op, now(), sent);
         return 'stored';
       });
     },

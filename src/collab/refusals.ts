@@ -8,9 +8,10 @@ import type { Refusal } from './protocol';
  * Why the link is 'refused': a refusal of the server (see protocol.ts; `deleted` and `revoked` also
  * while connected); `unreachable`, no server answered; `read-only`, the server let this page in to
  * look only while it holds edits not sent, or turned an edit away as a viewer's; `malformed`, the
- * server could not read an edit of this page.
+ * server could not read an edit of this page; `mismatch`, the server has stored another edit under the
+ * id of one of this page.
  */
-export type LinkRefusal = Refusal | 'unreachable' | 'read-only' | 'malformed';
+export type LinkRefusal = Refusal | 'unreachable' | 'read-only' | 'malformed' | 'mismatch';
 
 /** What the user is told when the project cannot be opened (or is left, or its edits not sent), by the reason it was turned away. */
 const REFUSALS: Record<LinkRefusal, string> = {
@@ -21,6 +22,7 @@ const REFUSALS: Record<LinkRefusal, string> = {
   'no-access': '共有案件に接続できません（参加の権限がないか、案件がありません）',
   'read-only': '閲覧のみの招待で開いています',
   malformed: '共同編集先が、この端末の変更を読み取れませんでした',
+  mismatch: '共同編集先に、この端末の変更と同じ ID で内容の異なる変更が保存されています',
 };
 
 /** What the user is told of a link 'refused' for this reason. */

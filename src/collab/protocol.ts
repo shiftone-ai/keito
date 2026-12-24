@@ -6,7 +6,8 @@
  * The client sends each of its edits (one Yjs transaction) as a `commit` under an id of its own and
  * keeps it until the server answers. The server stores the edit, then answers `saved`; a commit it
  * has already stored is answered `saved` again without being stored twice. `failed` says the store
- * failed (the client sends it again later); `refused` says the edit cannot be read.
+ * failed (the client sends it again later); `refused` says the edit cannot be read (`malformed`), or
+ * that its id is another edit's, already stored (`mismatch`).
  *
  * The server tells every client of a project when the project is deleted (`deleted`), and the clients
  * of an invite when it is revoked (`revoked`), answering an edit sent to it or unasked: the edit is
