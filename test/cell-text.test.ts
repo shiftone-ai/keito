@@ -39,5 +39,6 @@ describe('a list cell for texts changed in part', () => {
     };
     expect(row('要確認', '', '要確認\n')).toBe('要確認');
     expect(row('要確認', '借用')).toBeNull();
+    expect(row('A\nB', 'A B')).toBeNull();
   });
 });
