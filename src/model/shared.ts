@@ -122,6 +122,21 @@ export function withSharedNow(old: Doc, now: Doc, others: Doc[]): Doc {
   return pull(next, catalog([next, ...others]));
 }
 
+/** The shared things `boards` agree on, or that `doc` has the newest of: what the others may take from it. Of two copies none of which is newer, neither goes over the other. */
+export function leading(doc: Doc, boards: Doc[]): Entry[] {
+  const theirs = catalog(boards);
+  return catalog([doc]).filter((e) => theirs.every((o) => !e.node.shared || o.node.shared !== e.node.shared || signature(o.node) === signature(e.node) || wins(e.node, e.kind, o.node, o.kind)));
+}
+
+/** An edit of a shared device made on one board: its particulars before and after. */
+export interface SharedEdit {
+  was: ShareNode;
+  now: ShareNode;
+}
+
+/** Whether `copy`, a copy of the device on another board, lacks something the edit changed. */
+export const lacks = (copy: ShareNode, { was, now }: SharedEdit): boolean => DEVICE_FIELDS.some((k) => (was[k] ?? '') !== (now[k] ?? '') && (copy[k] ?? '') !== (now[k] ?? ''));
+
 /** A new shared key. */
 export const newKey = (): string => `sh_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -131,7 +146,8 @@ export const occurrences = (entries: Entry[], key: string | undefined, self: { b
 
 /**
  * `doc` with the shared nodes whose particulars were edited since `prev` marked as changed `now`,
- * so they win over the other boards' copies; the same doc when none was.
+ * so they win over the other boards' copies; the same doc when none was. A mark never goes back,
+ * whether by a step undone or by a clock behind the one the last change was marked by.
  */
 export function stamp(prev: Doc, doc: Doc, now: number): Doc {
   const before = new Map(prev.nodes.filter(canShare).map((n) => [n.id, n]));
@@ -139,9 +155,12 @@ export function stamp(prev: Doc, doc: Doc, now: number): Doc {
   const nodes = doc.nodes.map((n) => {
     if (!canShare(n) || !n.shared) return n;
     const was = before.get(n.id);
-    if (!was || was.shared !== n.shared || signature(was) === signature(n)) return n;
+    if (!was || was.shared !== n.shared) return n;
+    const last = was.sharedAt ?? 0;
+    const at = signature(was) === signature(n) ? Math.max(last, n.sharedAt ?? 0) : Math.max(now, last + 1);
+    if (at === (n.sharedAt ?? 0)) return n;
     changed = true;
-    return { ...n, sharedAt: now };
+    return { ...n, sharedAt: at };
   });
   return changed ? { ...doc, nodes } : doc;
 }

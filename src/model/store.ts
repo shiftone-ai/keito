@@ -29,7 +29,7 @@ import { allIds, freshId, prefixOf, randomId } from './ids';
 import { makeNode } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
-import { type Entry, type ShareNode, catalog, newKey, pull, stamp, takeFrom, withSharedNow } from './shared';
+import { type Entry, type SharedEdit, type ShareNode, canShare, catalog, lacks, leading, newKey, pull, stamp, takeFrom, withSharedNow } from './shared';
 import { type Doc, type Edge, type Node, type Rect, type Revision, type UserPreset, emptyMeta } from './types';
 import type { Pt } from './types';
 
@@ -366,17 +366,25 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (get().viewing) return;
         commitOperation();
         target.edits.undo();
+        target.local?.reconcile();
       },
       redo: () => {
         if (get().viewing) return;
         commitOperation();
         target.edits.redo();
+        target.local?.reconcile();
       },
       select: (selection) => set({ selection }),
       // Arming a tool puts away whatever was waiting to be placed.
       setTool: (tool) => void (takes(tool) && set({ tool, placing: null })),
       setView: (view) => set({ view }),
-      setEditing: (editing) => void ((!editing || takes('typing')) && set({ editing })),
+      setEditing: (editing) => {
+        if (editing && !takes('typing')) return;
+        const typed = !!get().editing;
+        set({ editing });
+        // What came from the other boards during the typing was left waiting.
+        if (typed && !editing) target.local?.reconcile();
+      },
       typeInto: (at, joins) => (get().viewing ? null : target.edits.typeInto(at, joins)),
       growSharedText: (id, height) => {
         const s = get();
@@ -553,6 +561,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         })),
       resolveConflict: (choice) =>
         void inStore(async (b, current) => {
+          if (choice === 'overwrite') insist();
           const mine = get().doc;
           if (choice === 'overwrite') {
             await b.save(mine, true);
@@ -561,16 +570,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
             // Edits made while it was being written go out after it.
             if (get().doc !== mine) {
               set({ saving: 'saving' });
-              return void save.persist(get().doc);
-            }
-            return set({ saving: 'saved' });
+              void save.persist(get().doc);
+            } else set({ saving: 'saved' });
+            return void readProject();
           }
           const fresh = await b.load(mine.id);
           if (!current() || !fresh) return;
           save.setStored(fresh);
           const shown = fitLegends(fresh);
           // This page's version (edits made during the read included) stays one undo away, should it be wanted after all.
+          unsent.clear();
           adopt(shown, () => set({ doc: shown, past: [get().doc], future: [], selection: selectedOn(shown), saving: 'saved' }));
+          void readProject();
         }),
       linkTo: (nodeId, to) =>
         target.devices ? target.devices.link(nodeId, { board: to.board, node: to.node.id }) : void inStore(async (b) => {
@@ -590,7 +601,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           const key = host ? ((await shareKey(b, host)) ?? undefined) : undefined;
           if (!current() || (host && !key)) return;
           get().mutate((d) => ({ ...d, nodes: d.nodes.map((n) => (n.id === nodeId && n.type === 'device' ? { ...n, runsOn: key } : n)) }));
-          pullIn();
+          reconcile();
         }),
       deleteSharedDevice: (nodeId) => (target.devices ? void target.devices.remove(nodeId) : refuse()),
       openAt: (boardId, nodeId) => {
@@ -607,7 +618,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     };
   });
 
-  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave });
+  const save = localSaving({ get: useStore.getState, set, backend: () => backend, active, scope, say, beforeFlush, beforeLeave, sendingShared: () => unsent.size > 0 && (pushTimer !== undefined || othersInFlight > 0), onlyTaken: (doc) => doc === taken, pickUp: () => void run(pickUp) });
   const edits = localEdits({ get: useStore.getState, set, checkpoint });
 
   /** The target of a board in this machine's store (see show): the boards folder, or this browser. */
@@ -615,7 +626,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits,
     saving: save,
     boards: { open: openLocal, remove: removeLocal, address: showInUrl },
-    local: { run, changed, pickUp: () => void run(pickUp), readProject },
+    local: { run, changed, pickUp: () => void run(pickUp), readProject, reconcile },
     devices: null,
     keepImage: keepImageLocal,
     refusal: null,
@@ -900,6 +911,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     loading = undefined;
     clearTimeout(pushTimer);
     pushTimer = undefined;
+    clearTimeout(rereadTimer);
+    rereads = 0;
+    unsent.clear();
+    taken = null;
     clearTimeout(projectTimer);
     save.reset(doc);
     viewRequest++;
@@ -1200,9 +1215,14 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /**
    * Sharing between the boards of a project (see shared.ts). The other boards are read when a board
-   * is opened, and whenever one of them is written; the open board takes in newer particulars from
-   * them. A shared thing edited here is marked as the newest and written through to the others.
+   * is opened, and whenever one of them is written. What differs then is brought alike (reconcile):
+   * the open board takes in what they have newer, and they are written what it has newer. A shared
+   * thing edited here is marked as the newest.
    */
+  /** The shared things edited here, by key, until every other board has the edit. */
+  const unsent = new Map<string, SharedEdit>();
+  /** The board as it is after taking in from the others alone: unsaved, but with no edit of the user's in it. */
+  let taken: Doc | null = null;
   let sharingNow = false;
   /** Changes made by sharing itself (taking in, linking): no edit of the shared particulars. */
   function sharing(fn: () => void): void {
@@ -1241,18 +1261,59 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // Another board opened (or another read started) meanwhile: this one is out of date.
     if (!current() || ticket !== projectRead || useStore.getState().doc.id !== doc.id) return;
     set({ others });
+    reconcile();
+  }
+
+  /** The boards of the project other than the open one, as last read; none of the project it has just left. */
+  function fellows({ doc, others }: State): Doc[] {
+    const project = doc.meta.project?.trim();
+    return project ? others.filter((d) => d.meta.project?.trim() === project) : [];
+  }
+
+  /** Bring the shared things of the open board and the others alike, as far as the user is not typing or being asked: tried again after. */
+  function reconcile(): void {
+    const s = useStore.getState();
+    if (!s.ready || s.editing || s.saving === 'conflict' || s.saving === 'gone') return;
+    if (editLost(s.doc, fellows(s))) return save.enterConflict('conflict');
     pullIn();
+    const now = useStore.getState();
+    const mine = leading(now.doc, fellows(now));
+    if (fellows(now).some((d) => pull(d, mine) !== d)) schedulePush();
+  }
+
+  /** Whether one of the boards written elsewhere has a shared thing changed since it was edited here, without the edit: taking it in would lose the edit. */
+  function editLost(doc: Doc, written: Doc[]): boolean {
+    const theirs = catalog(written);
+    return doc.nodes.some((n) => {
+      const edit = canShare(n) && n.shared ? unsent.get(n.shared) : undefined;
+      return !!edit && theirs.some((e) => e.node.shared === edit.now.shared && (e.node.sharedAt ?? 0) >= (edit.now.sharedAt ?? 0) && lacks(e.node, edit));
+    });
+  }
+
+  /** The user keeps this page's version: its edits of shared things are the newest again. */
+  function insist(): void {
+    const { doc } = useStore.getState();
+    const newer = catalog(fellows(useStore.getState())).filter((e) => e.node.shared && unsent.has(e.node.shared));
+    const at = Math.max(Date.now(), ...newer.map((e) => (e.node.sharedAt ?? 0) + 1));
+    const nodes = doc.nodes.map((n) => (canShare(n) && n.shared && unsent.has(n.shared) ? { ...n, sharedAt: at } : n));
+    if (unsent.size) sharing(() => set({ doc: { ...doc, nodes } }));
+    unsent.forEach((edit, key) => unsent.set(key, { ...edit, now: { ...edit.now, sharedAt: at } }));
   }
 
   /** Take in what the other boards of the project have newer. The undo steps take it in too, so undoing never brings an old name back. */
   function pullIn(): void {
     const s = useStore.getState();
-    if (!s.ready || s.editing || s.saving === 'conflict') return;
-    const entries = catalog([s.doc, ...s.others]);
+    const entries = catalog([s.doc, ...fellows(s)]);
     const next = pull(s.doc, entries);
     if (next === s.doc) return;
     const fix = (d: Doc): Doc => (d.id === s.doc.id ? pull(d, entries) : d);
-    sharing(() => set({ doc: fitLegends(next), past: s.past.map(fix), future: s.future.map(fix) }));
+    const doc = fitLegends(next);
+    const put = () => sharing(() => set({ doc, past: s.past.map(fix), future: s.future.map(fix) }));
+    if (s.doc !== save.stored() && s.doc !== taken) return put();
+    taken = doc;
+    // Nothing for the history either, unless edits made here are still to be kept in it.
+    if (snapBase && fingerprint(snapBase) === fingerprint(s.doc)) adopt(doc, put);
+    else put();
   }
 
   /** The shared key of a node of the project, given one (and written to its board) if it has none yet. */
@@ -1330,27 +1391,50 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function pushOut(): Promise<void> {
     const b = backend;
     const s = useStore.getState();
-    if (!b || !s.doc.meta.project?.trim()) return;
+    // While the user is being asked which version stays, neither is written anywhere.
+    if (!b || s.saving === 'conflict') return;
     const current = scope();
-    const doc = s.doc;
-    const mine = catalog([doc]);
-    const others = [...s.others];
-    for (const [i, d] of others.entries()) {
+    const project = s.doc.meta.project?.trim();
+    const mine = leading(s.doc, fellows(s));
+    const sent = new Map(unsent);
+    const seen = new Map<string, Doc | null>();
+    let failed = false;
+    for (const d of fellows(s)) {
       try {
         // Read anew, so as not to write over a change made to it elsewhere meanwhile; one deleted
-        // elsewhere is left deleted.
+        // elsewhere, or moved to another project, is left alone.
         const fresh = await b.load(d.id);
         if (!current()) return;
-        if (!fresh) continue;
+        if (!fresh || fresh.meta.project?.trim() !== project) {
+          seen.set(d.id, null);
+          continue;
+        }
         const next = pull(fresh, mine);
         if (next !== fresh) await b.save(next);
-        others[i] = next;
+        seen.set(d.id, next);
       } catch (e) {
-        // It takes the change in when it is next opened (it reads the newest from this board then).
         console.warn(`[keito] ${d.meta.title}: shared change not written`, e);
+        failed = true;
       }
     }
-    if (current() && useStore.getState().doc.id === doc.id) set({ others });
+    if (!current()) return;
+    // The list may have been read anew meanwhile: only the boards seen here change in it.
+    const found = (d: Doc | null | undefined): d is Doc => !!d;
+    set((st) => ({ others: st.others.map((d) => (seen.has(d.id) ? seen.get(d.id) : d)).filter(found) }));
+    if (failed) return rereadLater();
+    rereads = 0;
+    const copies = catalog([...seen.values()].filter(found));
+    for (const [key, edit] of sent)
+      if (unsent.get(key) === edit && !copies.some((e) => e.node.shared === key && lacks(e.node, edit))) unsent.delete(key);
+    reconcile();
+  }
+
+  let rereadTimer: number | undefined;
+  let rereads = 0;
+  /** A board that could not be written (the folder busy, written elsewhere at that moment) is read and brought alike a little later, longer each time. */
+  function rereadLater(): void {
+    clearTimeout(rereadTimer);
+    rereadTimer = window.setTimeout(() => void target.local?.readProject(), Math.min(2_000 * 2 ** rereads++, 60_000));
   }
 
   /** A shared thing edited here (by hand, undo, the text panel …) becomes the newest version of it. */
@@ -1358,6 +1442,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (!s.ready || adopting || sharingNow || s.doc === prev.doc || s.doc.id !== prev.doc.id) return;
     const next = stamp(prev.doc, s.doc, Date.now());
     if (next === s.doc) return;
+    const before = new Map(prev.doc.nodes.filter(canShare).map((n) => [n.id, n]));
+    for (const n of next.nodes) {
+      const was = before.get(n.id);
+      if (canShare(n) && n.shared && was?.shared === n.shared && was.sharedAt !== n.sharedAt) unsent.set(n.shared, { was: unsent.get(n.shared)?.was ?? was, now: n });
+    }
     sharing(() => set({ doc: next }));
     schedulePush();
   }
@@ -1480,7 +1569,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const s = useStore.getState();
     if (!s.ready) return;
     // Unsaved edits here (or text being typed) and a change on disk: the user decides which stays.
-    if (s.editing || s.doc !== save.stored()) return void save.enterConflict('conflict');
+    if (s.editing || (s.doc !== save.stored() && s.doc !== taken)) return void save.enterConflict('conflict');
     const fresh = await b.load(s.doc.id);
     if (!current() || !fresh) return;
     // Reading it took the version on disk as the one to write on next. Something changed here
@@ -1488,16 +1577,20 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // disk holds what this page last wrote, there is nothing to decide.)
     const stored = save.stored();
     if (useStore.getState().doc !== s.doc) return stored && sameBoard(fresh, stored) ? save.setStored(stored) : save.enterConflict('conflict');
-    if (sameBoard(fresh, s.doc)) return save.setStored(s.doc);
+    if (editLost(s.doc, [fresh])) return save.enterConflict('conflict');
+    if (sameBoard(fresh, s.doc)) {
+      save.setStored(s.doc);
+      return set({ saving: 'saved' });
+    }
     save.setStored(fresh);
     const shown = fitLegends(fresh);
     // The board as written elsewhere is the new base; it goes into the history at the next edit here.
     adopt(shown, () => {
       // The history was made on the version just replaced: undoing into it would write that old
       // version back over what was saved elsewhere. It starts over from the version read in.
-      set({ doc: shown, selection: selectedOn(shown), past: [], future: [] });
+      set({ doc: shown, selection: selectedOn(shown), past: [], future: [], saving: 'saved' });
     });
-    pullIn();
+    reconcile();
   }
 
   // Coming back to the tab: pick up what another tab (or an edit to the file) saved meanwhile.
@@ -1768,7 +1861,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     operations.clear();
     unwatch?.();
     cleanups.splice(0).forEach((stop) => stop());
-    [settleTimer, noticeTimer, pushTimer, projectTimer].forEach(clearTimeout);
+    [settleTimer, noticeTimer, pushTimer, projectTimer, rereadTimer].forEach(clearTimeout);
     save.stop();
     target.close();
     target = localTarget;
