@@ -168,6 +168,8 @@ function projectBoards(doc: Doc): Doc[] {
 /** A board with its shared things and hosts as its project has them now. */
 const withProject = (doc: Doc): Doc => pull(doc, catalog([doc, ...projectBoards(doc)]));
 
+const loadWithProject = (query: string | undefined): Doc => withProject(load(query).doc);
+
 /** Write the shared things of a board through to the other boards of its project (as the app does). */
 function shareOut(doc: Doc): void {
   const project = doc.meta.project?.trim();
@@ -251,9 +253,7 @@ async function main(): Promise<void> {
 
     case 'show': {
       const json = flag('--json');
-      // As the app shows it: shared things as the project has them now.
-      const { doc: kept } = load(args[0]);
-      const doc = withProject(kept);
+      const doc = loadWithProject(args[0]);
       return void process.stdout.write(json ? `${JSON.stringify(doc, null, 2)}\n` : toYaml(doc));
     }
 
@@ -307,7 +307,7 @@ async function main(): Promise<void> {
     case 'lists': {
       const csv = flag('--csv');
       const json = flag('--json');
-      const { doc } = load(args[0]);
+      const doc = loadWithProject(args[0]);
       const make = LISTS[args[1] ?? kindOf(doc).lists[0] ?? 'check'];
       if (!make) fail(`表は ${Object.keys(LISTS).join(' / ')} のどれかです`);
       const t = make(doc);
@@ -316,7 +316,7 @@ async function main(): Promise<void> {
     }
 
     case 'check': {
-      const { doc } = load(args[0]);
+      const doc = loadWithProject(args[0]);
       const t = checkTable(doc);
       console.log(text(t));
       if (t.rows.some((r) => r[0] === '要修正')) process.exitCode = 1;
@@ -326,7 +326,7 @@ async function main(): Promise<void> {
     case 'xlsx': {
       const out = option('-o', '--out');
       const previous = option('--update');
-      const { doc } = load(args[0]);
+      const doc = loadWithProject(args[0]);
       if (!kindOf(doc).lists.length) fail(`${kindOf(doc).label}には表がないので、Excel には書き出せません`);
       if (previous) {
         const { blob, report } = await updateWorkbook(doc, bytes(previous));
