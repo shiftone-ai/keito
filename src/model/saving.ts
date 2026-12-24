@@ -22,7 +22,7 @@ export interface SavingHost {
   beforeFlush(): Promise<void>;
   /** What is done before the board is left: its state kept in its history. */
   beforeLeave(): Promise<void>;
-  /** Whether shared things edited here are still on their way to the project's other boards. */
+  /** Whether shared things edited here are still on their way to the project's other boards, or held back until a conflict is settled. */
   sendingShared(): boolean;
   /** Whether nothing in `doc` is the user's to lose: it only took in shared things from the other boards. */
   onlyTaken(doc: Doc): boolean;
