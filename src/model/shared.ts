@@ -1,3 +1,5 @@
+import { sameBoard } from './history';
+import { fitLegends } from './legend';
 import type { DeviceNode, Doc, Node } from './types';
 
 /**
@@ -120,6 +122,39 @@ export function withSharedNow(old: Doc, now: Doc, others: Doc[]): Doc {
   });
   const next = changed ? { ...old, nodes } : old;
   return pull(next, catalog([next, ...others]));
+}
+
+/**
+ * `step`, an earlier state of a board, with what its shared devices had changed between `was` and
+ * `now`, two states of that board; the particulars alike in both stay as the step has them.
+ */
+export function takeNews(step: Doc, was: Doc, now: Doc): Doc {
+  const inOf = (d: Doc) => new Map(d.nodes.filter(canShare).filter((n) => n.shared).map((n) => [n.shared, n]));
+  const [before, after] = [inOf(was), inOf(now)];
+  let changed = false;
+  const nodes = step.nodes.map((n) => {
+    const a = canShare(n) && n.shared ? before.get(n.shared) : undefined;
+    const b = a && after.get(a.shared);
+    const news = a && b ? DEVICE_FIELDS.filter((k) => (a[k] ?? '') !== (b[k] ?? '')) : [];
+    if (!news.length) return n;
+    changed = true;
+    return { ...n, ...Object.fromEntries(news.map((k) => [k, b![k]])), sharedAt: b!.sharedAt } as Node;
+  });
+  return changed ? { ...step, nodes } : step;
+}
+
+/** Whether two states of a board differ in nothing but what it takes from the others: the particulars of its shared devices, and the host its software runs on. */
+export function alikeButShared(a: Doc, b: Doc): boolean {
+  const own = (d: Doc): Doc =>
+    fitLegends({
+      ...d,
+      nodes: d.nodes.map((n) => {
+        if (!canShare(n)) return n;
+        if (n.shared) return { ...n, ...Object.fromEntries(DEVICE_FIELDS.map((k) => [k, ''])), sharedAt: 0 };
+        return n.runsOn ? { ...n, host: '', ip: '' } : n;
+      }),
+    });
+  return sameBoard({ ...own(a), revisions: undefined }, { ...own(b), revisions: undefined });
 }
 
 /** The shared things `boards` agree on, or that `doc` has the newest of: what the others may take from it. Of two copies none of which is newer, neither goes over the other. */

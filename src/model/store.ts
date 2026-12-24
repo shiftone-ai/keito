@@ -29,7 +29,7 @@ import { allIds, freshId, prefixOf, randomId } from './ids';
 import { makeNode } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
-import { type Entry, type SharedEdit, type ShareNode, canShare, catalog, lacks, leading, newKey, pull, stamp, takeFrom, withSharedNow } from './shared';
+import { type Entry, type SharedEdit, type ShareNode, alikeButShared, canShare, catalog, lacks, leading, newKey, pull, stamp, takeFrom, takeNews, withSharedNow } from './shared';
 import { type Doc, type Edge, type Node, type Rect, type Revision, type UserPreset, emptyMeta } from './types';
 import type { Pt } from './types';
 
@@ -1355,14 +1355,14 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     unsent.forEach((edit, key) => unsent.set(key, { ...edit, now: { ...edit.now, sharedAt: at } }));
   }
 
-  /** Take in what the other boards of the project have newer. The undo steps take it in too, so undoing never brings an old name back. */
+  /** Take in what the other boards of the project have newer. The undo steps take in what changed there and no more: undoing never brings an old name back, and still takes back what was changed here. */
   function pullIn(): void {
     const s = useStore.getState();
     const entries = catalog([s.doc, ...fellows(s)]);
     const next = pull(s.doc, entries);
     if (next === s.doc) return;
-    const fix = (d: Doc): Doc => (d.id === s.doc.id ? pull(d, entries) : d);
     const doc = fitLegends(next);
+    const fix = (d: Doc): Doc => takeNews(d, s.doc, doc);
     const put = () => sharing(() => set({ doc, past: s.past.map(fix), future: s.future.map(fix) }));
     if (s.doc !== save.stored() && s.doc !== taken) return put();
     taken = doc;
@@ -1645,8 +1645,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // The board as written elsewhere is the new base; it goes into the history at the next edit here.
     adopt(shown, () => {
       // The history was made on the version just replaced: undoing into it would write that old
-      // version back over what was saved elsewhere. It starts over from the version read in.
-      set({ doc: shown, selection: selectedOn(shown), past: [], future: [], saving: 'saved' });
+      // version back over what was saved elsewhere. It starts over from the version read in, unless
+      // that has nothing new but shared devices, which the history takes in.
+      const steps = (list: Doc[]): Doc[] => (alikeButShared(s.doc, shown) ? list.map((d) => takeNews(d, s.doc, shown)) : []);
+      set((now) => ({ doc: shown, selection: selectedOn(shown), past: steps(now.past), future: steps(now.future), saving: 'saved' }));
     });
     reconcile();
   }
