@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { HocuspocusProvider } from '@hocuspocus/provider';
 import type { Server } from '@hocuspocus/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,15 +55,26 @@ function storedTitle(): string {
   return projectTitle(ydoc);
 }
 
+function uncompactedEdits(): number {
+  const db = new DatabaseSync(join(data, 'keito-collab.sqlite'), { readOnly: true });
+  try {
+    return Number(db.prepare('SELECT COUNT(*) AS n FROM updates WHERE project = ?').get(seed.id)!.n);
+  } finally {
+    db.close();
+  }
+}
+
 describe('the collaboration server over its store', () => {
   it('answers an edit sent twice as saved both times, and stores it once', async () => {
     const commit = vi.spyOn(store, 'commit');
+    vi.spyOn(store, 'compact').mockImplementation(() => {});
     const sent = writeCommit('op-1', renaming('A'));
     provider.sendStateless(sent);
     provider.sendStateless(sent);
     const saved = writeAnswer({ type: 'saved', op: 'op-1' });
     await until(() => heard.filter((payload) => payload === saved).length === 2, 5_000, 'both answers');
     expect(commit.mock.results.map((result) => result.value)).toEqual(['stored', 'known']);
+    expect(uncompactedEdits()).toBe(1);
     expect(storedTitle()).toBe('A');
   });
 
@@ -71,6 +83,7 @@ describe('the collaboration server over its store', () => {
     store.deleteProject(seed.id);
     provider.sendStateless(writeCommit('op-1', edit));
     await until(() => heard.includes(writeLetGo('deleted')), 5_000, 'the client to be let go');
+    await until(() => (server.hocuspocus.documents.get(seed.id)?.getConnectionsCount() ?? 0) === 0, 5_000, 'its connection to be closed');
     expect(store.commit(seed.id, 'op-2', edit)).toBe('deleted');
     expect(heard).not.toContain(writeAnswer({ type: 'saved', op: 'op-1' }));
     expect(storedTitle()).toBe('共有テスト');
