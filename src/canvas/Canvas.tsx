@@ -10,7 +10,7 @@ import { STRONG } from '../model/signals';
 import { kindOf } from '../model/kinds';
 import { lookingNote, lookingOnly } from '../collab/role';
 import { NOT_TAKEN } from '../collab/scope';
-import { type Placing, duplicateInPlace, say, storeImage, takesIn, useStore } from '../model/store';
+import { type Placing, boardScope, duplicateInPlace, say, storeImage, takesIn, useStore } from '../model/store';
 import { type Doc, type EdgeEnd, type Node, type Pt, type Rect, hasText } from '../model/types';
 import { isImageFile, readImageFile } from '../platform/storage';
 import { shortcuts, tell } from '../platform/io';
@@ -174,22 +174,31 @@ function dropBox(p: Pt): void {
   casual = insertNode('rect', p);
 }
 
-/** Embed pictures (PNG / JPEG / GIF / WebP / SVG), side by side around `at` or the view centre. */
+/**
+ * Embed pictures (PNG / JPEG / GIF / WebP / SVG), side by side around `at` or the view centre. Once
+ * the board is left for another, the rest are called off; those already on it stay there.
+ */
 export async function insertImages(files: File[], at?: Pt): Promise<void> {
+  const current = boardScope();
+  const calledOff = (): void => say('ボードが切り替わったため、まだ追加していない画像の追加を取り消しました');
   const p = at ?? viewCenter();
   const ids: string[] = [];
   let x = p.x;
   for (const file of files.filter(isImageFile)) {
     try {
       const img = await readImageFile(file);
+      if (!current()) return calledOff();
       // On disk the picture goes into the board's folder; the node only keeps a reference.
       img.src = await storeImage(img.src);
+      if (!current()) return calledOff();
       const s = st();
       const n = makeImage(allIds(s.doc), img, x, p.y);
       x += n.w + 20;
       s.mutate((d) => ({ ...d, nodes: [...d.nodes, n] }));
       ids.push(n.id);
     } catch (e) {
+      // Left meanwhile, the board may fail to keep the picture: it is called off all the same.
+      if (!current()) return calledOff();
       void tell(`${file.name}: ${e instanceof Error ? e.message : e}`);
     }
   }

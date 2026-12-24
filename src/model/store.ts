@@ -237,6 +237,13 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const ticket = generation;
     return () => active() && ticket === generation;
   };
+  /** Boards put on screen so far: opening the same one again counts, and so does another tab of a shared project (which `generation` does not follow). */
+  let shownBoards = 0;
+  /** Whether the board on screen now is still there, not left meanwhile: what is added to it over several waits goes to no other. */
+  function boardScope(): () => boolean {
+    const ticket = shownBoards;
+    return () => active() && ticket === shownBoards;
+  }
   let unwatch: (() => void) | undefined;
   const cleanups: (() => void)[] = [];
   function frame(fn: () => void): void {
@@ -880,6 +887,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     commitOperation();
     target.close();
     generation++;
+    shownBoards++;
     loading = undefined;
     clearTimeout(pushTimer);
     pushTimer = undefined;
@@ -950,6 +958,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       commitOperation,
       operating: () => !!operation,
       opened: (view) => {
+        shownBoards++;
         showAddress(useStore.getState().doc.id);
         if (view) set({ view });
         else frame(useStore.getState().fit);
@@ -1727,12 +1736,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, storeImage, copySelection, duplicateInPlace, duplicateSelection, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, storeImage, copySelection, duplicateInPlace, duplicateSelection, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, currentBoard, showRect, reveal, centerOn, say, loadBoards, boardScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, pasteClipboard, restack, align } = defaultSession;
 
 /** What the board of a state takes (see Target.takes), without telling the user anything. */
 export const takesIn = (s: Pick<State, 'collab'>): ((what: EditKind) => boolean) => s.collab?.takes ?? takesAll;
