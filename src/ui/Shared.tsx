@@ -138,7 +138,7 @@ export function RunsOn({ n }: { n: DeviceNode }) {
         value={current ? valueOf(current) : runsOn ? '?' : ''}
         onChange={(e) => st().runOn(n.id, gear.find((x) => valueOf(x) === e.target.value) ?? null)}
       >
-        <option value="">指定しない（下に手で書く）</option>
+        {(n.runsOn || !runsOn) && <option value="">指定しない（下に手で書く）</option>}
         {runsOn && !current && <option value="?">{host ? deviceName(host) : '見つからない機材'}</option>}
         <Choices entries={gear} />
       </select>

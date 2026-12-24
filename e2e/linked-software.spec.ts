@@ -14,6 +14,7 @@ test('software linked to one that names its host shows the address of that host,
   const inspector = page.locator('.inspector');
   await expect(inspector.getByText('ホスト名 host／IP 10.0.0.1')).toBeVisible();
   await expect(inspector.getByLabel('動作ホストの IP')).toHaveCount(0);
+  await expect(inspector.getByRole('option', { name: /指定しない/ })).toHaveCount(0);
 
   await page.locator('.topbar').getByRole('button', { name: '通信一覧' }).click();
   await page.getByRole('button', { name: /ネットワーク/ }).click();
