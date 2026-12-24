@@ -26,6 +26,7 @@ import { SEQUENCE_SAMPLE } from './sequence';
 import { BOARD_ID, readBoard } from './load';
 import { docBounds, nodeRect, snap } from './geometry';
 import { allIds, freshId, prefixOf, randomId } from './ids';
+import { mineOnto } from './mine';
 import { makeNode } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
@@ -578,11 +579,17 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           }
           const fresh = await b.load(mine.id);
           if (!current() || !fresh) return;
+          const base = fitLegends(save.stored() ?? fresh);
           save.setStored(fresh);
           const shown = fitLegends(fresh);
-          // This page's version (edits made during the read included) stays one undo away, should it be wanted after all.
+          // What was changed on this page (during the read included) stays one undo away, on the version read in: it never takes back what was changed there.
+          const { doc: here, past } = get();
+          const steps = fingerprint(here) === fingerprint(base) ? [] : [mineOnto(base, here, shown)];
+          // So does what was changed before an earlier one was read in, if not undone since.
+          if (past[0] && past[0] === reloaded) steps.unshift(mineOnto(base, past[0], shown));
+          reloaded = steps[0] ?? null;
           unsent.clear();
-          adopt(shown, () => set({ doc: shown, past: [get().doc], future: [], selection: selectedOn(shown), saving: 'saved' }));
+          adopt(shown, () => set({ doc: shown, past: steps, future: [], selection: selectedOn(shown), saving: 'saved' }));
           void readProject();
         }),
       linkTo: (nodeId, to) =>
@@ -1225,6 +1232,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   const unsent = new Map<string, SharedEdit>();
   /** The board as it is after taking in from the others alone: unsaved, but with no edit of the user's in it. */
   let taken: Doc | null = null;
+  /** The undo step left by reading in the version written elsewhere (see resolveConflict): what was changed here, on that version. */
+  let reloaded: Doc | null = null;
   let sharingNow = false;
   /** Changes made by sharing itself (taking in, linking): no edit of the shared particulars. */
   function sharing(fn: () => void): void {
@@ -1310,7 +1319,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     if (next === s.doc) return;
     const doc = fitLegends(next);
     const fix = (d: Doc): Doc => takeNews(d, s.doc, doc);
-    const put = () => sharing(() => set({ doc, past: s.past.map(fix), future: s.future.map(fix) }));
+    const past = s.past.map(fix);
+    if (reloaded && s.past[0] === reloaded) reloaded = past[0];
+    const put = () => sharing(() => set({ doc, past, future: s.future.map(fix) }));
     if (s.doc !== save.stored() && s.doc !== taken) return put();
     taken = doc;
     // Nothing for the history either, unless edits made here are still to be kept in it.
@@ -1590,9 +1601,13 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     adopt(shown, () => {
       // The history was made on the version just replaced: undoing into it would write that old
       // version back over what was saved elsewhere. It starts over from the version read in, unless
-      // that has nothing new but shared devices, which the history takes in.
+      // that has nothing new but shared devices, which the history takes in. What was changed here
+      // before the last version was read in is made to this one in its turn.
       const steps = (list: Doc[]): Doc[] => (alikeButShared(s.doc, shown) ? list.map((d) => takeNews(d, s.doc, shown)) : []);
-      set((now) => ({ doc: shown, selection: selectedOn(shown), past: steps(now.past), future: steps(now.future), saving: 'saved' }));
+      const again = reloaded && s.past.length === 1 && s.past[0] === reloaded ? [mineOnto(s.doc, reloaded, shown)] : null;
+      const past = again ?? steps(s.past);
+      if (reloaded && s.past[0] === reloaded) reloaded = past[0] ?? null;
+      set({ doc: shown, selection: selectedOn(shown), past, future: steps(s.future), saving: 'saved' });
     });
     reconcile();
   }
