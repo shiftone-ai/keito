@@ -190,6 +190,21 @@ function setRoomy(k: string, value: string): void {
   }
 }
 
+/** A board as edited here and not known to be saved, and as last saved before that: what was changed here is told from the two. */
+export interface Unsaved {
+  doc: Doc;
+  base: Doc;
+}
+
+/** Edits a page closed on: keito:unsaved:<board id>:<page>, each page's its own. */
+const unsavedKey = (page: string, id: string): string => `keito:unsaved:${id}:${page}`;
+
+/** Keep in this browser what a page closes on, in place of what that page kept of the board before. */
+export const keepUnsaved = (page: string, unsaved: Unsaved): void => setRoomy(unsavedKey(page, unsaved.doc.id), JSON.stringify(unsaved));
+
+/** Let go of what a page kept of a board. */
+export const dropUnsaved = (page: string, id: string): void => localStorage.removeItem(unsavedKey(page, id));
+
 /** Boards kept in this browser — the fallback store, and what gets migrated to disk. */
 export const localBoards = (): Doc[] => localList().map((b) => localLoad(b.id)).filter((d): d is Doc => !!d);
 
