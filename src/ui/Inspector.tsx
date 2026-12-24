@@ -1,13 +1,13 @@
 import { lookingNote, lookingOnly } from '../collab/role';
 import { NOT_SHARED_YET } from '../collab/scope';
-import { align, useStore, useTakes } from '../model/store';
+import { align, shownDoc, useStore, useTakes } from '../model/store';
 import { Section, Head } from './inspector/fields';
 import { MetaPanel, Underlays } from './inspector/MetaPanel';
 import { NodePanel } from './inspector/NodePanel';
 import { EdgePanel } from './inspector/EdgePanel';
 
 export function Inspector() {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const selection = useStore((s) => s.selection);
   const looking = useStore(lookingOnly);
   const collab = useStore((s) => !!s.collab);

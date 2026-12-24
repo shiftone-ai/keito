@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { commentsOf, pinLabel } from '../model/comments';
 import { STICKY } from '../model/signals';
-import { centerOn, useStore, useTakes } from '../model/store';
+import { centerOn, shownDoc, useStore, useTakes } from '../model/store';
 import type { StickyNode } from '../model/types';
 
 function when(t?: number): string {
@@ -18,7 +18,7 @@ function when(t?: number): string {
  */
 export function CommentsPanel() {
   const st = useStore.getState;
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const takes = useTakes();
   const locked = useStore((s) => !!s.viewing) || !takes('comments');
   const selection = useStore((s) => s.selection);

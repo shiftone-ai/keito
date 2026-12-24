@@ -6,21 +6,21 @@ import { cableIds, idShown, labelStacked, lengthShown, protocolShown } from '../
 import { kindOf } from '../../model/kinds';
 import { signalOf } from '../../model/signals';
 import { linkClick } from '../../platform/io';
-import { useStore, useTakes } from '../../model/store';
+import { shownDoc, useStore, useTakes } from '../../model/store';
 import { type Arrow, type Edge } from '../../model/types';
 import { useBurst } from '../burst';
 import { Field, Section, Head, SignalSelect, SignalHowTo, NewSignal, LabelSizeField } from './fields';
 
 export function EdgePanel({ e }: { e: Edge }) {
-  const tagged = useStore((s) => isTagged(s.doc, e));
-  const shown = useStore((s) => idShown(s.doc, e));
-  const lenShown = useStore((s) => lengthShown(s.doc, e));
-  const stacked = useStore((s) => labelStacked(s.doc, e));
-  const protoShown = useStore((s) => protocolShown(s.doc, e));
+  const tagged = useStore((s) => isTagged(shownDoc(s), e));
+  const shown = useStore((s) => idShown(shownDoc(s), e));
+  const lenShown = useStore((s) => lengthShown(shownDoc(s), e));
+  const stacked = useStore((s) => labelStacked(shownDoc(s), e));
+  const protoShown = useStore((s) => protocolShown(shownDoc(s), e));
   // What the ID would be if left to the automatic numbering.
-  const autoId = useStore((s) => cableIds({ ...s.doc, edges: s.doc.edges.map((x) => (x.id === e.id ? { ...x, cableId: undefined } : x)) }).get(e.id) ?? '');
-  const color = useStore((s) => lineColor(s.doc, e));
-  const custom = useStore((s) => !!s.doc.signalColors?.[e.signal]);
+  const autoId = useStore((s) => cableIds({ ...shownDoc(s), edges: shownDoc(s).edges.map((x) => (x.id === e.id ? { ...x, cableId: undefined } : x)) }).get(e.id) ?? '');
+  const color = useStore((s) => lineColor(shownDoc(s), e));
+  const custom = useStore((s) => !!shownDoc(s).signalColors?.[e.signal]);
   const takes = useTakes();
   // Cables are colour-coded by type; arrows one by one.
   const [allWanted, setAll] = useState(e.signal !== 'flow');
@@ -35,7 +35,7 @@ export function EdgePanel({ e }: { e: Edge }) {
   const patch = (p: Partial<Edge>, record = false) => useStore.getState().updateEdge(e.id, p, record);
   const cable = signalOf(e.signal).cable;
   const protocol = !!signalOf(e.signal).protocol;
-  const kind = useStore((s) => kindOf(s.doc));
+  const kind = useStore((s) => kindOf(shownDoc(s)));
   return (
     <>
       <Head title={cable ? 'ケーブル' : protocol ? '通信' : 'コネクタ'} />

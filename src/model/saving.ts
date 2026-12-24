@@ -8,8 +8,6 @@ import type { Doc } from './types';
 export interface SavingHost {
   get(): State;
   set(change: Partial<State> | ((s: State) => Partial<State>)): void;
-  /** The board itself: the live one while an older state is on screen in its place. */
-  board(): Doc;
   /** The store, once connected. */
   backend(): Backend | null;
   /** Whether the session still runs. */
@@ -99,7 +97,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     clearTimeout(retryTimer);
     retryTimer = window.setTimeout(() => {
       const s = host.get();
-      if (s.saving === 'error' && s.ready && !s.viewing && s.doc !== stored) void persist(s.doc);
+      if (s.saving === 'error' && s.ready && s.doc !== stored) void persist(s.doc);
     }, RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
   }
 
@@ -125,7 +123,7 @@ export function localSaving(host: SavingHost): LocalSaving {
       setStored(doc);
       retries = 0;
       clearTimeout(retryTimer);
-      if (here()) host.set({ saving: host.board() === doc ? 'saved' : 'saving', saveError: null });
+      if (here()) host.set({ saving: host.get().doc === doc ? 'saved' : 'saving', saveError: null });
     } catch (e) {
       if (!here()) return console.error(e);
       // Written or deleted elsewhere since it was read here: the user settles it (see resolveConflict).
@@ -143,7 +141,7 @@ export function localSaving(host: SavingHost): LocalSaving {
     retries = 0;
     const s = host.get();
     const pending = s.doc !== stored;
-    if (s.saving === 'error' && s.ready && !s.viewing && pending) await persist(s.doc).catch(() => {});
+    if (s.saving === 'error' && s.ready && pending) await persist(s.doc).catch(() => {});
     else await flush();
     if (current() && host.get().saving === 'saved') host.say(pending ? '保存しました' : '保存済みです（変更は自動で保存されます）');
   }
@@ -154,13 +152,13 @@ export function localSaving(host: SavingHost): LocalSaving {
     await host.beforeFlush();
     if (!current()) return false;
     clearTimeout(timer);
-    const { doc, ready, viewing, saving } = host.get();
-    // An old revision on screen is never written over the live board, nor a conflict settled unasked.
-    if (ready && !viewing && saving !== 'conflict' && saving !== 'gone' && doc !== stored) await persist(doc);
+    const { doc, ready, saving } = host.get();
+    // A conflict is never settled unasked.
+    if (ready && saving !== 'conflict' && saving !== 'gone' && doc !== stored) await persist(doc);
     else await writing;
     if (!current()) return false;
     const s = host.get();
-    return !!s.viewing || !s.ready || (s.doc === stored && s.saving !== 'conflict' && s.saving !== 'gone' && s.saving !== 'error');
+    return !s.ready || (s.doc === stored && s.saving !== 'conflict' && s.saving !== 'gone' && s.saving !== 'error');
   }
 
   /**
@@ -186,8 +184,8 @@ export function localSaving(host: SavingHost): LocalSaving {
   }
 
   const unsaved = (): Doc | null => {
-    const { doc, ready, viewing } = host.get();
-    return ready && !viewing && doc !== stored ? doc : null;
+    const { doc, ready } = host.get();
+    return ready && doc !== stored ? doc : null;
   };
 
   /**
@@ -215,10 +213,10 @@ export function localSaving(host: SavingHost): LocalSaving {
   }
 
   function autosave(s: State, prev: State): void {
-    if (!s.ready || s.viewing || s.doc === prev.doc || s.doc === stored || s.saving === 'conflict' || s.saving === 'gone') return;
+    if (!s.ready || s.doc === prev.doc || s.doc === stored || s.saving === 'conflict' || s.saving === 'gone') return;
     clearTimeout(timer);
     if (s.saving !== 'saving') host.set({ saving: 'saving' });
-    timer = window.setTimeout(() => void persist(host.board()), 500);
+    timer = window.setTimeout(() => void persist(host.get().doc), 500);
   }
 
   function stop(): void {

@@ -4,7 +4,7 @@ import { LINE_COLORS } from '../../model/lineColor';
 import { PRESETS, SOFTWARE } from '../../model/presets';
 import { kindOf } from '../../model/kinds';
 import { COLOR_KEYS, PALETTE, STICKY, allSignals, groupSignals } from '../../model/signals';
-import { useStore, useTakes } from '../../model/store';
+import { shownDoc, useStore, useTakes } from '../../model/store';
 import type { TextAt } from '../../model/target';
 import { type Edge, type Node } from '../../model/types';
 import { sizesFor } from '../icons';
@@ -104,7 +104,7 @@ export function CategoryField({ id, value, onChange, soft }: { id: string; value
     useShallow((s) => {
       const count = new Map<string, number>();
       // While typing, this device's own half-typed text is not a category in use.
-      for (const x of s.doc.nodes) if (x.type === 'device' && x.category.trim() && !(typed && x.id === id)) count.set(x.category.trim(), (count.get(x.category.trim()) ?? 0) + 1);
+      for (const x of shownDoc(s).nodes) if (x.type === 'device' && x.category.trim() && !(typed && x.id === id)) count.set(x.category.trim(), (count.get(x.category.trim()) ?? 0) + 1);
       return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja')).map(([c, k]) => `${c}\t${k}`);
     }),
   );
@@ -226,7 +226,7 @@ export function Colors({ value, onPick, sticky }: { value: string; onPick: (c: (
 
 /** The types this kind of board offers (a software board: protocols), with the current one kept even if it is not among them. */
 export function SignalSelect({ value, onChange, flow }: { value: string; onChange: (v: string) => void; flow?: boolean }) {
-  const kind = kindOf(useStore((s) => s.doc));
+  const kind = kindOf(useStore(shownDoc));
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)}>
       {groupSignals(allSignals().filter((s) => s.id === value || ((flow || s.id !== 'flow') && kind.lines(s)))).map((g) => (
@@ -317,7 +317,7 @@ export function TextStyle({ n }: { n: Extract<Node, { type: 'shape' | 'sticky' |
 /** Add a signal type of the board's own (HDBaseT …) and hand its id back; not there where the board's settings cannot be changed. */
 export function NewSignal({ onAdd }: { onAdd: (id: string) => void }) {
   const [form, setForm] = useState<{ label: string; prefix: string; color: string } | null>(null);
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const takes = useTakes();
   const custom = doc.signals ?? [];
   const st = useStore.getState;
@@ -387,7 +387,7 @@ export function NewSignal({ onAdd }: { onAdd: (id: string) => void }) {
 
 /** Size of the selected lines' labels: the board's, or one of their own. */
 export function LabelSizeField({ edges }: { edges: Edge[] }) {
-  const board = useStore((s) => s.doc.labelSize ?? LABEL_SIZE);
+  const board = useStore((s) => shownDoc(s).labelSize ?? LABEL_SIZE);
   const size = edges[0]?.fontSize ?? board;
   const ids = new Set(edges.map((x) => x.id));
   // The board's size picked here means following the board, so a later board-wide change applies.

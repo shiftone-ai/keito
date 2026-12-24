@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
 import { KINDS } from '../model/kinds';
 import { type Entry, catalog, deviceName, deviceOf, occurrences } from '../model/shared';
-import { useStore } from '../model/store';
+import { shownDoc, useStore } from '../model/store';
 import type { DeviceNode } from '../model/types';
 
 /** Every shareable thing of the open board's project (the open board included). */
 function useProject(): Entry[] {
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const others = useStore((s) => s.others);
   return useMemo(() => catalog([doc, ...others]), [doc, others]);
 }
@@ -43,7 +43,7 @@ function Choices({ entries }: { entries: Entry[] }) {
  */
 export function SharedSection({ n }: { n: DeviceNode }) {
   const st = useStore.getState;
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   // A shared project keeps the device once, for all its boards: it can be deleted from all of them at once.
   const once = useStore((s) => !!s.collab);
   const entries = useProject();
@@ -123,7 +123,7 @@ export function SharedSection({ n }: { n: DeviceNode }) {
 /** The device a piece of software runs on, from the gear of the project's other boards. */
 export function RunsOn({ n }: { n: DeviceNode }) {
   const st = useStore.getState;
-  const doc = useStore((s) => s.doc);
+  const doc = useStore(shownDoc);
   const entries = useProject();
   if (!doc.meta.project?.trim()) return null;
   const gear = entries.filter((e) => e.board !== doc.id && e.kind !== 'software');
