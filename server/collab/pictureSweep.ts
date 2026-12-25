@@ -1,42 +1,12 @@
-import * as Y from 'yjs';
-import { sharedName } from '../../src/collab/pictureRef';
 import type { PictureStore } from './pictureStore';
 import type { CollabStore } from './store';
+import { usedPictures } from './usedPictures';
 
 /** How often the pictures are swept, unless the period they are kept for is shorter. */
 const SWEEP_MS = 3_600_000;
 
 /**
- * The names of the pictures a project refers to (`shared:<name>`, see src/collab/pictureRef.ts)
- * anywhere in its Yjs state: on a board, a deleted one that can be restored included. Read without
- * the form of the project (see src/collab/model.ts), so that a reference kept somewhere new counts.
- */
-function usedPictures(state: Uint8Array): Set<string> {
-  const used = new Set<string>();
-  const ydoc = new Y.Doc();
-  try {
-    Y.applyUpdate(ydoc, state);
-    // Not by recursion: an editor may nest what a project holds as deep as it likes.
-    const left: unknown[] = [...ydoc.share.keys()].map((key) => ydoc.getMap(key));
-    while (left.length) {
-      const value = left.pop();
-      if (typeof value === 'string') {
-        const name = sharedName(value);
-        if (name) used.add(name);
-      } else if (value instanceof Y.Map || value instanceof Y.Array || Array.isArray(value)) {
-        value.forEach((held: unknown) => left.push(held));
-      } else if (value && typeof value === 'object' && !(value instanceof Y.AbstractType) && !ArrayBuffer.isView(value)) {
-        for (const held of Object.values(value)) left.push(held);
-      }
-    }
-  } finally {
-    ydoc.destroy();
-  }
-  return used;
-}
-
-/**
- * The sweep of the pictures no board uses: one is taken off the server once it has been unused for
+ * The sweep of the pictures used neither by a board nor by a state in a board's history: one is taken off the server once it has been unused for
  * `keepMs`. Since when it is unused is not when its node was taken off but when a sweep first found
  * it so, kept in the store (it holds through a restart); found in use again, or put again, it is
  * unused anew from the sweep that next finds it so. Until then it stays, for the undo of whoever
@@ -56,7 +26,7 @@ export function pictureSweep(store: CollabStore, pictures: PictureStore, keepMs:
     if (store.isDeleted(project)) return [];
     const marks = store.unusedPictures(project);
     const state = names.length ? store.load(project) : null;
-    const used = state && usedPictures(state);
+    const used = state && new Set([...usedPictures(state), ...store.revisionPictures(project)]);
     const unused = used ? names.filter((name) => !used.has(name)) : [];
     const due = (name: string): boolean => now - (marks.get(name) ?? now) >= keepMs;
     const waiting = new Set(unused.filter((name) => !due(name)));

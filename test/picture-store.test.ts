@@ -12,7 +12,10 @@ import type { CollabStore } from '../server/collab/store';
 import { addBoard, boardNodes, deleteBoard } from '../src/collab/boards';
 import type { ProjectSeed } from '../src/collab/model';
 import { sharedSrc } from '../src/collab/pictureRef';
+import { makeImage } from '../src/model/presets';
+import type { Doc } from '../src/model/types';
 import { seedData } from './collab';
+import { blank } from './helpers';
 import { everyEngine, memoryEngine, nameOf, picture } from './pictureEngine';
 
 /** The folders the disk was given in a test, taken away after it. */
@@ -149,6 +152,21 @@ describe('the pictures no board uses', () => {
     expect(await kept()).toEqual([used, deleted].sort());
     expect(await pictures.get(seed.id, removed)).toBeNull();
     expect(await pictures.put(seed.id, nameOf(more), more)).toBe('stored');
+  });
+
+  it('stay while only a state in the history of a board refers to them, and go a period after it is thinned out', async () => {
+    const name = await send('提出した版の画像');
+    const drawing: Doc = { ...blank(seed.board.id), nodes: [makeImage(new Set(), { src: sharedSrc(name), w: 40, h: 20, name: '図' }, 0, 0)] };
+    store.addRevision(seed.id, seed.board.id, { entry: { id: 'state-1' }, drawing, drop: [] });
+    await sweep.run(T0);
+    await sweep.run(T0 + PERIOD);
+    expect(await kept()).toEqual([name]);
+
+    store.addRevision(seed.id, seed.board.id, { entry: { id: 'state-2' }, drawing: blank(seed.board.id), drop: ['state-1'] });
+    await sweep.run(T0 + 2 * PERIOD);
+    expect(await kept()).toEqual([name]);
+    await sweep.run(T0 + 3 * PERIOD);
+    expect(await kept()).toEqual([]);
   });
 
   it('stay a whole period more when they are brought back to a board, or sent again, within the period', async () => {

@@ -103,8 +103,8 @@ export function MetaPanel() {
     <>
       <h3>ボード設定</h3>
       <p className="hint board-lead">何も選んでいないときは、このボード全体の設定が出ます。</p>
-      {/* An old state from the history, on screen, is for looking at: its settings cannot be changed. */}
-      <fieldset className="plain" disabled={viewing}>
+      {/* An old state from the history, on screen, is for looking at: its settings cannot be changed, nor those of a shared board, which does not take them yet. */}
+      <fieldset className="plain" disabled={viewing || !takes('settings')}>
       <Section title="基本情報">
         <Field key={boardId} label="タイトル（図面名称）" value={meta.title} onChange={set('title')} />
         <ProjectField value={meta.project ?? ''} />

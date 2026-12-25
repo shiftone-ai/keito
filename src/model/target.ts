@@ -2,7 +2,7 @@ import type { Backend } from '../platform/storage';
 import type { EditKind } from '../collab/scope';
 import type { TextDelta } from './delta';
 import type { State } from './store';
-import type { Doc } from './types';
+import type { Doc, Revision } from './types';
 
 /** An action on a board in this machine's store; `current` turns false once another board is on screen. */
 export type StoreAction = (b: Backend, current: () => boolean) => Promise<void>;
@@ -20,6 +20,8 @@ export interface Target {
   boards: Boards;
   /** What only this machine's store keeps of the board; null where the board is kept elsewhere. */
   local: LocalStore | null;
+  /** The board's history where its project's server keeps it; null where this machine's store does (see LocalStore). */
+  revisions: SharedHistory | null;
   /**
    * Devices being one with devices of the project's other boards, where the project keeps each such
    * device once (a shared project's, see collab/devices.ts); null where the boards keep copies alike
@@ -157,6 +159,15 @@ export interface Boards {
   remove(id: string): boolean;
   /** Show the board's address. */
   address(id: string): void;
+}
+
+/** The history of a shared project's board: the server takes it, and this page reads it and names the board as it is. */
+export interface SharedHistory {
+  list(): Revision[];
+  /** The drawing of one state; null for one no longer kept. */
+  load(id: string): Promise<Doc | null>;
+  /** Keep the board as it is now, the edit under way included, under a name. Rejects, in words for the user, when it is not kept. */
+  keep(name: string): Promise<void>;
 }
 
 /** What only this machine's store keeps of the board: its history, its project's other boards, and what is written to it elsewhere. */

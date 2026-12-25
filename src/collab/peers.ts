@@ -7,6 +7,8 @@ import type { Presence, SharedPresence } from './presence';
 import type { Host } from './target';
 
 type Operation = Pick<Presence, 'editing' | 'moving'>;
+/** What is selected on the board: nothing while an old state from its history is on screen in its place. */
+const selectionOf = (s: State): string[] => (s.viewing ? [] : s.selection);
 const NO_OPERATION: Operation = { editing: [], moving: [] };
 
 /**
@@ -42,11 +44,11 @@ export function followPeers(presence: SharedPresence, host: Pick<Host, 'get' | '
   const tellOperation = (): void => presence.share({ editing: editing(host.get()), moving: operation.moving });
   const show = (): void => host.set({ peers: presence.peers() });
 
-  presence.share({ ...myself(), selection: host.get().selection, editing: editing(host.get()) });
+  presence.share({ ...myself(), selection: selectionOf(host.get()), editing: editing(host.get()) });
   show();
   const unlisten = presence.listen(show);
   const unwatch = host.watch((s, prev) => {
-    if (s.selection !== prev.selection) presence.share({ selection: s.selection });
+    if (s.selection !== prev.selection) presence.share({ selection: selectionOf(s) });
     if (s.editing !== prev.editing) presence.share({ editing: editing(s) });
   });
 
@@ -58,6 +60,7 @@ export function followPeers(presence: SharedPresence, host: Pick<Host, 'get' | '
     },
     /** The pointer is at `at` on the board on screen; null: off it. */
     point(at: Pt | null): void {
+      if (host.get().viewing) return;
       presence.share({ pointer: at && { x: Math.round(at.x), y: Math.round(at.y) } });
     },
     /** Show this device's user as `me` from now on, here and in every shared project opened on this device. */

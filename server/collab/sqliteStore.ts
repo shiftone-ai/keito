@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import * as Y from 'yjs';
 import { type ProjectSeed, SCHEMA, seedProject } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
-import type { Doc } from '../../src/model/types';
+import type { Doc, Revision } from '../../src/model/types';
+import { picturesIn } from './usedPictures';
 import type { CollabStore } from './store';
 
 const digest = (of: string | Uint8Array): string => createHash('sha256').update(of).digest('hex');
@@ -13,7 +14,8 @@ const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'edi
  * The collaboration server's store in one SQLite file. A project's Yjs state is the binary as last
  * compacted plus the edits stored since. The op id each edit was committed with is kept with the
  * digest of the edit. A deleted project is marked `deleted_at`, a revoked grant `revoked_at`, and a
- * picture found to be used by no board has a row with when it was found so, `found_at`.
+ * picture found to be used by no board has a row with when it was found so, `found_at`. A state in a
+ * board's history keeps its drawing as JSON, and the names of the pictures the drawing refers to.
  */
 export function openSqliteStore(file: string): CollabStore {
   // A write the server waits on is answered within the timeout or fails: the server answers the
@@ -55,6 +57,20 @@ export function openSqliteStore(file: string): CollabStore {
       found_at TEXT NOT NULL,
       PRIMARY KEY (project, name)
     );
+    CREATE TABLE IF NOT EXISTS revisions (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      project TEXT NOT NULL REFERENCES projects(id),
+      board TEXT NOT NULL,
+      id TEXT NOT NULL UNIQUE,
+      taken_at TEXT NOT NULL,
+      name TEXT,
+      summary TEXT NOT NULL,
+      source TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      drawing TEXT NOT NULL,
+      pictures TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS revisions_of_board ON revisions (project, board, seq);
   `);
 
   // CREATE TABLE IF NOT EXISTS leaves a table made before a column was added without it.
@@ -105,6 +121,12 @@ export function openSqliteStore(file: string): CollabStore {
     markUnused: db.prepare('INSERT OR IGNORE INTO unused_pictures (project, name, found_at) VALUES (?, ?, ?)'),
     unmarkUnused: db.prepare('DELETE FROM unused_pictures WHERE project = ? AND name = ?'),
     unmarkAllUnused: db.prepare('DELETE FROM unused_pictures WHERE project = ?'),
+    revisions: db.prepare('SELECT id, taken_at, name, summary, source, hash FROM revisions WHERE project = ? AND board = ? ORDER BY seq'),
+    drawing: db.prepare('SELECT drawing FROM revisions WHERE project = ? AND board = ? AND id = ?'),
+    addRevision: db.prepare('INSERT INTO revisions (project, board, id, taken_at, name, summary, source, hash, drawing, pictures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    dropRevision: db.prepare('DELETE FROM revisions WHERE project = ? AND board = ? AND id = ?'),
+    nameRevision: db.prepare('UPDATE revisions SET name = ? WHERE project = ? AND id = ?'),
+    revisionPictures: db.prepare('SELECT DISTINCT value AS name FROM revisions, json_each(revisions.pictures) WHERE project = ?'),
   };
 
   return {
@@ -219,6 +241,47 @@ export function openSqliteStore(file: string): CollabStore {
 
     unmarkUnusedPictures(project: string, names: readonly string[]): void {
       inTransaction(() => names.forEach((name) => sql.unmarkUnused.run(project, name)));
+    },
+
+    revisions(project: string, board: string): Revision[] {
+      return sql.revisions.all(project, board).map((r) => ({
+        id: String(r.id),
+        at: String(r.taken_at),
+        ...(r.name === null ? {} : { name: String(r.name) }),
+        summary: String(r.summary),
+        source: r.source as Revision['source'],
+        hash: String(r.hash),
+      }));
+    },
+
+    revision(project: string, board: string, id: string): Doc | null {
+      const row = sql.drawing.get(project, board, id);
+      return row ? (JSON.parse(String(row.drawing)) as Doc) : null;
+    },
+
+    addRevision<R extends string>(project: string, board: string, { entry, drawing, drop }: { entry: Revision; drawing: Doc; drop: readonly string[] }, refusal: () => R | null = () => null): 'stored' | 'deleted' | R {
+      return inTransaction(() => {
+        const refused = refusal();
+        if (refused) return refused;
+        if (isDeleted(project)) return 'deleted';
+        sql.addRevision.run(project, board, entry.id, entry.at ?? now(), entry.name ?? null, entry.summary ?? '', entry.source ?? 'auto', entry.hash ?? '', JSON.stringify(drawing), JSON.stringify([...picturesIn(drawing)]));
+        drop.forEach((id) => sql.dropRevision.run(project, board, id));
+        return 'stored';
+      });
+    },
+
+    nameRevision<R extends string>(project: string, id: string, name: string, refusal: () => R | null = () => null): 'stored' | 'deleted' | R {
+      return inTransaction(() => {
+        const refused = refusal();
+        if (refused) return refused;
+        if (isDeleted(project)) return 'deleted';
+        sql.nameRevision.run(name, project, id);
+        return 'stored';
+      });
+    },
+
+    revisionPictures(project: string): Set<string> {
+      return new Set(sql.revisionPictures.all(project).map((r) => String(r.name)));
     },
 
     close(): void {

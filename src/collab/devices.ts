@@ -3,7 +3,7 @@ import { uuid } from '../model/ids';
 import { DEVICE_FIELDS, hostName } from '../model/shared';
 import type { DeviceAt } from '../model/target';
 import type { DeviceNode } from '../model/types';
-import { boardNodes } from './boards';
+import { boardList, boardNodes } from './boards';
 import { type YMap, isString, setEach, textOf } from './entries';
 
 /**
@@ -49,6 +49,13 @@ const devicesOf = (node: YMap): YMap | null => (node.doc ? sharedDevices(node.do
 function sharedOf(devices: YMap | null, key: unknown): YMap | null {
   const record = isString(key) ? devices?.get(key as string) : undefined;
   return record instanceof Y.Map ? (record as YMap) : null;
+}
+
+/** The boards showing something of the shared devices under `keys`: a device placed from one, or software running on one. */
+export function boardsShowing(ydoc: Y.Doc, keys: ReadonlySet<unknown>): string[] {
+  const devices = sharedDevices(ydoc);
+  const shows = (node: unknown): boolean => node instanceof Y.Map && [node.get('shared'), node.get('runsOn'), sharedOf(devices, node.get('shared'))?.get('runsOn')].some((key) => keys.has(key));
+  return boardList(ydoc).flatMap(({ id }) => ([...(boardNodes(ydoc, id)?.values() ?? [])].some(shows) ? [id] : []));
 }
 
 /** The particulars a device always has: '' when not set. */

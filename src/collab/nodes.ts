@@ -119,10 +119,10 @@ const PARTS: Partial<Record<SharedType, { read(node: YMap): Record<string, unkno
       const names: Record<string, string> = {};
       // A name emptied is no name: its text stays there, to be typed into again (see typing.ts).
       if (held instanceof Y.Map)
-        (held as YMap).forEach((name, row) => {
-          const text = textOf(name);
+        for (const row of [...(held as YMap).keys()].sort()) {
+          const text = textOf(held.get(row));
           if (text) names[row] = text;
-        });
+        }
       return { names: Object.keys(names).length ? names : undefined };
     },
     write(node, n) {

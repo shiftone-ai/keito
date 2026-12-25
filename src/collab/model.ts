@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import type { Doc } from '../model/types';
-import { boardLines, boardNodes, liveBoard, putBoard } from './boards';
+import { boardEntries, boardLines, boardNodes, liveBoard, putBoard } from './boards';
+import { boardsShowing, sharedDevices } from './devices';
 import type { BoardEdit } from './edits';
 import { type YMap, readInOrder, textOf } from './entries';
 import { readLines, writeLines } from './lines';
@@ -85,6 +86,17 @@ export function boardDoc(ydoc: Y.Doc, boardId: string): Doc | null {
   };
   const listOrder = readListOrder([nodes, lines].filter((map): map is YMap => !!map), new Set([...doc.nodes, ...doc.edges].map((x) => x.id)));
   return validDrawing(listOrder ? { ...doc, listOrder } : doc);
+}
+
+/** The keys of `map` an edit of it changed, or changed something within. */
+const changedIn = (map: YMap, events: readonly Y.YEvent<Y.AbstractType<unknown>>[]): Set<unknown> => new Set(events.flatMap((e) => (e.target === map ? [...e.changes.keys.keys()] : [e.path[0]])));
+
+/** Hear of the boards each edit of the project changes the drawing of, by id: what a board holds, or a shared device it shows. */
+export function observeBoards(ydoc: Y.Doc, hear: (boards: string[]) => void): void {
+  const boards = boardEntries(ydoc);
+  const devices = sharedDevices(ydoc);
+  boards.observeDeep((events) => hear([...changedIn(boards, events)] as string[]));
+  devices.observeDeep((events) => hear(boardsShowing(ydoc, changedIn(devices, events))));
 }
 
 /** What a board holds that its edits change. */

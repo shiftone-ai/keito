@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { projectLookingOnly } from '../collab/role';
 import { type Diff, describe, diff, labelOf } from '../model/history';
 import { loadState, useStore } from '../model/store';
 import type { Doc, Revision } from '../model/types';
@@ -24,12 +25,15 @@ const SHOWN = 12;
 /**
  * The board's history in the board panel. States are kept on their own as the board is worked on;
  * a name keeps one for good ("先方提出"). Any of them can be opened, compared with the board as it
- * is now, or gone back to.
+ * is now, or gone back to. A shared project's server keeps its boards' history: there it is read, and
+ * the board as it is now named.
  */
 export function Revisions() {
   const doc = useStore((s) => s.doc);
   const viewing = useStore((s) => s.viewing);
-  const list = doc.revisions ?? [];
+  const collab = useStore((s) => s.collab);
+  const looking = useStore(projectLookingOnly);
+  const list = (collab ? collab.revisions?.list : doc.revisions) ?? [];
   const [naming, setNaming] = useState<{ id?: string; name: string } | null>(null);
   const [more, setMore] = useState(false);
   const [comparing, setComparing] = useState<Revision | null>(null);
@@ -51,7 +55,7 @@ export function Revisions() {
         <button className="mini" onClick={() => setComparing(r)} data-tip="この時点から今までに変わったところ">
           違い
         </button>
-        {!viewing && (
+        {!viewing && !collab && (
           <button className="mini" onClick={() => setNaming({ id: r.id, name: r.name ?? '' })} data-tip={r.name ? '名前を変える' : '名前を付けて残す（自動で消えなくなります）'}>
             {r.name ? '✎' : '★'}
           </button>
@@ -60,11 +64,12 @@ export function Revisions() {
     </div>
   );
 
+  if (collab && !collab.revisions) return null;
   return (
     <div className="revisions">
       <h4>
         履歴
-        {!viewing && !naming && (
+        {!viewing && !naming && !looking && (
           <button className="mini" onClick={() => setNaming({ name: '' })} data-tip="今の図に名前を付けて残す（先方提出・確定版など）">
             名前を付けて残す
           </button>
@@ -116,7 +121,8 @@ export function Revisions() {
           </div>
         </div>
       )}
-      {list.length === 0 && !naming && <p className="hint">編集が 2 分ほど止まると、その時点の図が自動でここに残ります。提出した版など、ずっと残したい時点には名前を付けてください。</p>}
+      {collab?.revisions?.failure && <p className="error">履歴を取得できませんでした（{collab.revisions.failure}）</p>}
+      {list.length === 0 && !naming && !collab?.revisions?.failure && <p className="hint">編集が 2 分ほど止まると、その時点の図が自動でここに残ります。提出した版など、ずっと残したい時点には名前を付けてください。</p>}
       {named.length > 0 && (
         <>
           <div className="rev-day">名前を付けた版</div>
@@ -142,9 +148,14 @@ export function Revisions() {
 /** What changed between a state in the history and the board as it is now, ready to paste in a message. */
 function Compare({ entry, onClose }: { entry: Revision; onClose: () => void }) {
   const [then, setThen] = useState<Doc | null | undefined>(undefined);
+  const [failure, setFailure] = useState('この時点の図が見つかりませんでした。');
   useEffect(() => {
     let live = true;
-    void loadState(entry.id).then((d) => live && setThen(d), () => live && setThen(null));
+    void loadState(entry.id).then((d) => live && setThen(d), (e) => {
+      if (!live) return;
+      setFailure(`この時点の図を読み込めませんでした（${e instanceof Error ? e.message : String(e)}）`);
+      setThen(null);
+    });
     return () => {
       live = false;
     };
@@ -167,7 +178,7 @@ function Compare({ entry, onClose }: { entry: Revision; onClose: () => void }) {
         </header>
         <div className="modal-body">
           {then === undefined && <p className="hint">読み込み中…</p>}
-          {then === null && <p className="error">この時点の図が見つかりませんでした。</p>}
+          {then === null && <p className="error">{failure}</p>}
           {d && (
             <>
               {(['devices', 'cables'] as const).map((k) => (
@@ -217,6 +228,7 @@ function Compare({ entry, onClose }: { entry: Revision; onClose: () => void }) {
 /** Shown across the top of the board while an older state is open. */
 export function RevisionBanner() {
   const viewing = useStore((s) => s.viewing);
+  const shared = useStore((s) => !!s.collab);
   const [comparing, setComparing] = useState(false);
   if (!viewing) return null;
   const { entry } = viewing;
@@ -228,13 +240,15 @@ export function RevisionBanner() {
       </span>
       <span className="grow" />
       <button onClick={() => setComparing(true)}>今との違い</button>
-      <button
-        onClick={() => {
-          void ask('今の図をこの時点の内容に戻しますか？ 今の状態は履歴に残るので、あとから戻せます。').then((yes) => yes && st().restoreRevision());
-        }}
-      >
-        この時点に戻す
-      </button>
+      {!shared && (
+        <button
+          onClick={() => {
+            void ask('今の図をこの時点の内容に戻しますか？ 今の状態は履歴に残るので、あとから戻せます。').then((yes) => yes && st().restoreRevision());
+          }}
+        >
+          この時点に戻す
+        </button>
+      )}
       <button className="primary" onClick={() => st().exitRevision()}>
         現在の図に戻る
       </button>

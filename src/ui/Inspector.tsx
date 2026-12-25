@@ -65,9 +65,7 @@ export function Inspector() {
           <fieldset className="plain underlays" disabled={looking}>
             <Underlays />
           </fieldset>
-          <fieldset className="plain" disabled>
-            {body}
-          </fieldset>
+          {body}
         </>
       ) : (
         body

@@ -14,7 +14,7 @@ import { deleteQuestion, impactOf } from './impact';
 import { followPeers } from './peers';
 import { type LinkRefusal, refusalText } from './refusals';
 import { TURNED_AWAY, VIEW_ONLY } from './role';
-import { type EditKind, NOT_TAKEN, emptyTakes, sharedTakes } from './scope';
+import { type EditKind, NOT_TAKEN, emptyTakes, reachesHistory, sharedTakes } from './scope';
 import { type BoardManagement, sharedTabs } from './tabs';
 import { validDrawing } from './valid';
 
@@ -76,7 +76,7 @@ export interface SharedTarget extends Target {
  * project as one edit when its operation ends, and undo takes back this page's own edits only. The
  * collaboration server stores them, and `saving` says whether it has. It holds nothing of this
  * machine's store: the board can neither be written there nor take part in what is kept there
- * (history, other boards); its pictures are the project's (see pictures.ts). Which of the project's boards is on screen, and managing them,
+ * (history, other boards); its pictures and its history are the project's (see pictures.ts, revisions.ts). Which of the project's boards is on screen, and managing them,
  * is tabs.ts's. A viewer (see ShareStatus.role) looks round and takes no edit.
  */
 export function sharedTarget(projectId: string, project: SharedProject, host: Host): SharedTarget {
@@ -101,11 +101,13 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     const { role, link } = project.status();
     return role === 'viewer' || link === 'refused';
   };
+  /** Whether an old state from the history is on screen in place of the board. */
+  const viewing = (): boolean => !!host.get().viewing;
   const takes = (what: EditKind): boolean => (board && !looking() ? sharedTakes(what) : emptyTakes(what));
   const tabs = sharedTabs(projectId, project, {
     shown: () => board,
     put,
-    view: () => host.get().view,
+    view: () => host.get().viewing?.view ?? host.get().view,
     opened: host.opened,
     say: host.say,
   });
@@ -153,7 +155,7 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     const unkept = s.pending > 0 && s.device === 'failed';
     const away = s.link === 'refused' && s.refusal ? refusalText(s.refusal) : null;
     return {
-      collab: { ...s, ...project.steps(board), unkept, project: projectId, boards: project.boards(), deleted: project.deletedBoards(), takes, manage: looking() ? viewOnly : tabs.manage, recover: away ? recover : null, pictures: project.pictures, point: peers.point, introduce: peers.introduce },
+      collab: { ...s, ...project.steps(board), unkept, project: projectId, boards: project.boards(), deleted: project.deletedBoards(), takes, manage: looking() ? viewOnly : tabs.manage, recover: away ? recover : null, pictures: project.pictures, revisions: reachesHistory() ? project.revisions.shown() : null, point: peers.point, introduce: peers.introduce },
       saving: s.failure || unkept || away ? 'error' : s.pending ? 'saving' : 'saved',
       saveError: unkept ? s.deviceFailure : (away ?? s.failure),
     };
@@ -186,6 +188,7 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     board = next;
     base = (next && project.board(next)) || noBoard();
     draft = noEdit();
+    project.revisions.watch(reachesHistory() ? next : '');
     unshare();
     unshare = next ? shareIds(next) : () => {};
     host.set({ doc: view(), viewing: null, past: [], future: [], reloaded: [], unsaved: [], selection: [], editing: null, others: otherBoards([]), placing: null, tool: 'select', ...status() });
@@ -225,7 +228,7 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     if (fresh && !sameBoard(fresh, base)) base = reuse(base, fresh);
     const shown = view();
     const doc = sameBoard(shown, s.doc) ? s.doc : shown;
-    const selection = stillIn(doc, s.selection);
+    const selection = stillIn(s.viewing?.doc ?? doc, s.selection);
     host.set({ doc, ...(selection.length === s.selection.length ? {} : { selection }), others: otherBoards(s.others), ...status() });
     // Not left as last told: what others took off meanwhile would stay marked on their screens.
     if (!isNoEdit(draft)) peers.during(shown, draft);
@@ -242,6 +245,7 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
 
   /** Link a device of the board to the project's shared devices, or unlink it (see DeviceLink): a step of its own. */
   function link(change: DeviceLink): void {
+    if (viewing()) return;
     if (!board || looking()) return host.refuse();
     host.commitOperation();
     project.linkDevice(board, change);
@@ -253,6 +257,7 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     unlink: (node) => link({ type: 'unlink', node }),
     runOn: (node, on) => link({ type: 'runOn', node, host: on }),
     async remove(node) {
+      if (viewing()) return;
       if (!board || looking()) return host.refuse();
       const s = host.get();
       const n = s.doc.nodes.find((x) => x.id === node);
@@ -363,6 +368,15 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
       },
     },
     local: null,
+    revisions: {
+      list: () => project.revisions.shown().list,
+      load: project.revisions.load,
+      async keep(name) {
+        if (!board || looking()) return host.refuse();
+        host.commitOperation();
+        await project.revisions.keep(board, name);
+      },
+    },
     devices,
     keepImage(dataUrl) {
       return takes('images') ? project.pictures.keep(dataUrl) : Promise.reject(new Error(this.refusal ?? NOT_TAKEN));

@@ -5,6 +5,7 @@ import type { PictureDevice, SharedPictures } from '../collab/pictures';
 import type { EditKind } from '../collab/scope';
 import type { Me } from '../collab/me';
 import type { Peer } from '../collab/presence';
+import type { BoardRevisions } from '../collab/revisions';
 import type { BoardManagement } from '../collab/tabs';
 import { type Carried, carryPictures, lostWhy, pictureOf, withCarried } from '../collab/carry';
 import { storedJoin } from '../collab/join';
@@ -12,7 +13,7 @@ import { refusalText } from '../collab/refusals';
 import { type Recovery, sharedTarget } from '../collab/target';
 import { localEdits } from './edits';
 import { fitLegends } from './legend';
-import { drawingOf, entryFor, fingerprint, sameBoard, stillIn, thin } from './history';
+import { SETTLE_MS, drawingOf, entryFor, fingerprint, sameBoard, stillIn, thin } from './history';
 import { localSaving } from './saving';
 import type { StoreAction, Target } from './target';
 import type { HeldTexts, TextAt, TextSession } from './target';
@@ -59,8 +60,6 @@ export interface View {
   k: number;
 }
 
-/** A board's state goes into its history once editing has paused this long. */
-const SETTLE_MS = 2 * 60 * 1000;
 /** How often a history list is written to a board not on screen that keeps being written elsewhere meanwhile. */
 const REVISION_TRIES = 5;
 const CURRENT = 'keito:current';
@@ -106,6 +105,8 @@ export interface CollabState extends ShareStatus, Steps {
   takes(what: EditKind): boolean;
   /** The project's pictures as this page has them: how each stands, to be shown. */
   pictures: SharedPictures;
+  /** The history of the board on screen, as the server last gave it; null where it cannot be read (see reachesHistory). */
+  revisions: BoardRevisions | null;
   /** Tell the others in the project where this page's pointer is on the board on screen (null: off it). */
   point(at: Pt | null): void;
   /** Show this device's user to the others as `me`, and say who they are shown as (see me.ts). */
@@ -487,8 +488,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           endLoad(request);
         }
       }),
-      nameState: (name) => void inStore((b, current) => naming(current, async () => {
+      nameState: (name) => void inHistory((b, current) => naming(current, async () => {
         if (!name.trim()) return;
+        if (target.revisions) return target.revisions.keep(name.trim());
         const doc = get().doc;
         const last = doc.revisions?.at(-1);
         // The state already in the history (nothing changed since): it just takes the name.
@@ -498,16 +500,19 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       renameRevision: (id, name) => void inStore((b, current) => naming(current, async () => {
         await setRevisions(b, get().doc.id, (list) => list.map((r) => (r.id === id ? { ...r, name: name.trim() || undefined } : r)));
       })),
-      viewRevision: (id) => void inStore(async (b, current) => {
+      viewRevision: (id) => void inHistory(async (b, current) => {
         const request = ++viewRequest;
-        const superseded = () => !current() || request !== viewRequest;
+        const onBoard = boardScope();
+        const superseded = () => !current() || !onBoard() || request !== viewRequest;
+        const shared = target.revisions;
         // The board as it is goes into the history before an older state takes its place on screen.
-        if (!get().viewing && !(await leave())) return;
+        if (shared) commitOperation();
+        else if (!get().viewing && !(await leave())) return;
         if (superseded()) return;
         const base = get().doc;
-        const all = base.revisions ?? [];
+        const all = shared ? shared.list() : (base.revisions ?? []);
         const i = all.findIndex((r) => r.id === id);
-        const snap = i < 0 ? null : await b.loadRevision(base.id, id).catch(() => null);
+        const snap = i < 0 ? null : await (shared ? shared.load(id) : b.loadRevision(base.id, id).catch(() => null));
         if (superseded()) return;
         // A state whose drawing is gone (an entry from an older copy of the board) says so plainly.
         if (!snap) return void tell('この時点の図が見つかりませんでした（図のファイルが残っていません）。');
@@ -708,6 +713,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     saving: save,
     boards: { open: openLocal, remove: removeLocal, address: showInUrl },
     local: { run, changed, pickUp: () => void run(pickUp), readProject, reconcile },
+    revisions: null,
     devices: null,
     keepImage: keepImageLocal,
     refusal: null,
@@ -739,6 +745,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     refuse();
     return Promise.resolve();
   }
+
+  /** Run an action on the history of the board, wherever it is kept. */
+  const inHistory = (fn: StoreAction): Promise<void> => (target.revisions ? run(fn) : inStore(fn));
 
   /** Open a board of this machine's store in place of the one on screen. */
   function openLocal(id: string): boolean {
@@ -987,6 +996,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** One state from the open board's history, as it was. */
   async function loadState(id: string): Promise<Doc | null> {
+    if (target.revisions) return target.revisions.load(id);
     return backend ? backend.loadRevision(useStore.getState().doc.id, id) : null;
   }
 

@@ -124,8 +124,8 @@ export function TopBar() {
   const doc = useStore((s) => s.doc);
   const docks = useStore((s) => s.docks);
   // A shared board takes back this page's own edits (see CollabState), not earlier states of the board.
-  const canUndo = useStore((s) => (s.collab ? s.collab.undo : !s.viewing && s.past.length > 0));
-  const canRedo = useStore((s) => (s.collab ? s.collab.redo : !s.viewing && s.future.length > 0));
+  const canUndo = useStore((s) => !s.viewing && (s.collab ? s.collab.undo : s.past.length > 0));
+  const canRedo = useStore((s) => !s.viewing && (s.collab ? s.collab.redo : s.future.length > 0));
   const saving = useStore((s) => s.saving);
   const collab = useStore((s) => s.collab);
   const takes = useTakes();

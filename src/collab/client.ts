@@ -11,8 +11,9 @@ import { type DeviceState, type DeviceStore, type KeptProject, keepCopy, turnedA
 import { type BoardParts, SCHEMA, boardDoc, projectTitle, renameProject, writeEdit } from './model';
 import { type PictureDevice, projectPictures } from './pictures';
 import { projectPresence } from './presence';
-import { type Role, readAccess, readAnswer, readArrival, readLetGo, writeCommit, writeCredential } from './protocol';
+import { type Role, readAccess, readAnswer, readArrival, readLetGo, readRevised, writeCommit, writeCredential } from './protocol';
 import { type LinkRefusal, refusalOf, refusalText } from './refusals';
+import { projectRevisions } from './revisions';
 import type { HeldTexts, TextAt, TextSession } from '../model/target';
 import { holdBoardTexts } from './heldTexts';
 import { typeIntoBoard } from './typing';
@@ -87,8 +88,10 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retries = 0;
 
-  const notify = (): void => listeners.forEach((hear) => hear());
+  const waiting = new Set<() => void>();
+  const notify = (): void => [...waiting, ...listeners].forEach((hear) => hear());
   const pictures = projectPictures(join, pictureDevice, notify);
+  const revisions = projectRevisions(join, notify);
 
   let settle: { resolve: () => void; reject: (e: Error) => void };
   const ready = new Promise<void>((resolve, reject) => {
@@ -157,6 +160,7 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       sendAll();
       copy.changed();
       if (status.role === 'editor') pictures.resumeAfterSync();
+      revisions.changed();
       notify();
     },
     onAuthenticationFailed: ({ reason }) => refuse(reason),
@@ -167,6 +171,8 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       if (role) return admit(role);
       const arrived = readArrival(payload);
       if (arrived) return pictures.arrived(arrived);
+      const revised = readRevised(payload);
+      if (revised) return revisions.changed(revised);
       const answer = readAnswer(payload);
       if (closed || !answer || !pending.has(answer.op)) return;
       // Not kept to send again: the server would turn it away each time.
@@ -227,6 +233,20 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
    * (an edit then could never be stored).
    */
   const editing = (): boolean => !closed && status.link !== 'refused' && status.role !== 'viewer';
+
+  /** Resolves once the server has stored every edit made here; rejects, in words for the user, when it does not now. */
+  function allStored(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const check = (): void => {
+        if (pending.size && !closed && (status.link === 'online' || status.link === 'connecting') && !status.failure) return;
+        waiting.delete(check);
+        if (pending.size) reject(new Error('共同編集先にまだ保存されていない変更があります'));
+        else resolve();
+      };
+      waiting.add(check);
+      check();
+    });
+  }
 
   function send(op: string, update: Uint8Array): void {
     // Not while the role is unknown: an edit kept on this device goes out only once the server has said, on this connection, that this client edits.
@@ -307,6 +327,15 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
     },
     /** The project's pictures: those put on its boards here, and those of others, as this page has them. */
     pictures,
+    /** The history of the project's boards (see revisions.ts). */
+    revisions: {
+      ...revisions,
+      /** Have the server keep a board under a name, with every edit made here until now. */
+      async keep(board: string, name: string): Promise<void> {
+        await allStored();
+        await revisions.keep(board, name);
+      },
+    },
     title: (): string => projectTitle(ydoc),
     boards: (): SharedBoardInfo[] => boardList(ydoc),
     /** The deleted boards, which `restoreBoard` brings back. */
@@ -419,6 +448,8 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       closed = true;
       clearTimeout(retryTimer);
       listeners.clear();
+      waiting.forEach((check) => check());
+      revisions.close();
       if (joined) copy.stop();
       histories.forEach((h) => h.destroy());
       pictures.close();
