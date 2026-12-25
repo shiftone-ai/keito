@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectSeed } from '../src/collab/model';
+import { cellChange } from '../src/model/cellText';
 import { allIds } from '../src/model/ids';
 import { networkTable } from '../src/model/lists';
 import { makeDevice, makeEdge, presetOf } from '../src/model/presets';
@@ -129,6 +130,27 @@ describe('a device placed on boards of a shared project as one shared device', (
     const c = await afterRestart();
     expect(c.device(pc.id, seed.board.id)).toMatchObject({ text: 'メインPC', ip: '192.168.0.10', host: 'main-pc', x: 300, color: 'blue' });
     expect(c.device(twin.id, back)).toMatchObject({ text: 'メインPC', ip: '192.168.0.10', host: 'main-pc', x: 40 });
+  });
+
+  it('takes the part of a name changed in a list cell into the shared device it is placed from meanwhile, as one step to undo with the other names of the row', async () => {
+    const a = await editor();
+    const b = await editor();
+    const pc = a.add('pc', 300);
+    const other = a.add('pc', 600);
+    const back = a.addBoard('バックヤード');
+    const twin = a.add('ups');
+    a.s().openBoard(seed.board.id);
+    await until(() => !!b.device(other.id) && !!b.device(twin.id, back), 5_000, 'the devices to reach the other editor');
+
+    const held = a.s().holdTexts([pc, other].map(({ id }) => ({ id, field: 'text' })))!;
+    b.s().linkTo(pc.id, b.entry(back, twin.id));
+    await until(() => a.device(pc.id)?.text === twin.text, 5_000, 'the link to reach the cell');
+    held.change((was) => cellChange(was, 'text', `${was} 1`));
+    held.release();
+    await until(() => b.device(twin.id, back)?.text === `${twin.text} 1` && b.device(other.id)?.text === `${other.text} 1`, 5_000, 'the names to reach the other editor');
+
+    a.s().undo();
+    await until(() => b.device(twin.id, back)?.text === twin.text && b.device(other.id)?.text === other.text, 5_000, 'the undo to reach the other editor');
   });
 
   it('unlinks one placement, which keeps what it had, leaving the other placements and the other shared devices as they are; deleting a placement keeps the shared device for another', async () => {

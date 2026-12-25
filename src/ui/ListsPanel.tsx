@@ -1,6 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { type CellEdit, TABLES, type Table, bands, clearOrder, dragIn, editCell, editable, moveRow } from '../model/lists';
+import { type CellField, cellChange, cellValue, isCellField } from '../model/cellText';
+import type { HeldTexts } from '../model/target';
+import type { Doc } from '../model/types';
 import { lookingOnly } from '../collab/role';
 import { kindOf } from '../model/kinds';
 import { allSignals, groupSignals } from '../model/signals';
@@ -12,20 +15,19 @@ import { ICON } from './icons';
 import { composing } from './keys';
 import { copyText, linkClick } from '../platform/io';
 
-/** Cells of text typed by hand (names, notes, labels): filled only where the board takes them written whole (see EditKind). */
-const TYPED = new Set(['text', 'note', 'label']);
-
 const HOST_FIELDS = new Set(['host', 'ip']);
 
 export function ListsPanel() {
-  const doc = useStore(shownDoc);
+  const board = useStore(shownDoc);
   const selection = useStore((s) => s.selection);
   const takes = useTakes();
   const looking = useStore(lookingOnly);
   const [tab, setTab] = useState(0);
   // The cell being edited in place, by its row and column in the table on show.
   const [copied, setCopied] = useState(false);
-  const [editing, setEditing] = useState<{ row: number; col: number } | null>(null);
+  const [editing, setEditing] = useState<{ board: string; row: number; col: number; docWhileOpen?: Doc } | null>(null);
+  if (editing && editing.board !== board.id) setEditing(null);
+  const doc = (!looking && editing?.docWhileOpen) || board;
   // A row being dragged by its handle, and the place it would take if let go now.
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
   const entries = useProject();
@@ -37,12 +39,23 @@ export function ListsPanel() {
   const t = tables[at];
   // A board with no lists (a sequence or free board) shows none, even if the panel was left open.
   if (!t) return null;
-  const cellEdit = (row: number, col: number): CellEdit | null => {
+  const writtenWhole = takes('rewriting');
+  const cellEdit = (row: number, col: number, table = t, of = doc): CellEdit | null => {
     if (looking) return null;
-    const edit = editable(t, row, col);
-    if (edit && HOST_FIELDS.has(edit.field) && t.refs[row].some((id) => hosted.has(id))) return null;
-    return edit && (takes('rewriting') || !TYPED.has(edit.field)) ? edit : null;
+    const edit = editable(table, row, col);
+    if (!edit) return null;
+    if (HOST_FIELDS.has(edit.field) && table.refs[row].some((id) => hosted.has(id))) return null;
+    if (writtenWhole || !isCellField(edit.field)) return edit;
+    return cellValue(of, edit.on, table.refs[row], edit.field) == null ? null : edit;
   };
+  const openShared = (id: string, col: number): void => {
+    const now = shownDoc(useStore.getState());
+    const table = TABLES[keys[at]].make(now);
+    const row = table.refs.findIndex((ids) => ids.includes(id));
+    const edit = row < 0 ? null : cellEdit(row, col, table, now);
+    setEditing(edit && { board: now.id, row, col, docWhileOpen: isCellField(edit.field) ? now : undefined });
+  };
+  const open = (row: number, col: number): void => (writtenWhole ? setEditing({ board: board.id, row, col }) : openShared(t.refs[row][0], col));
   /** The name the table's order by hand is kept under (see Table.reorder); none on a board only looked at, whose rows stay as they are. */
   const reorder = looking ? undefined : t.reorder;
   // The rows in the order they are shown: while a row is dragged, already where it would go.
@@ -281,15 +294,18 @@ export function ListsPanel() {
                           row={i}
                           edit={edit}
                           shown={c}
+                          partOf={!writtenWhole && isCellField(edit.field) ? edit.field : null}
                           done={(value, step) => {
-                            setEditing(step ? nextCell(i, j, step) : null);
+                            const next = step ? nextCell(i, j, step) : null;
                             if (value != null) useStore.getState().setDoc(editCell(useStore.getState().doc, edit, t.refs[i], value));
+                            if (next) open(next.row, next.col);
+                            else setEditing(null);
                           }}
                         />
                       </td>
                     );
                   return (
-                    <td key={j} className={cls} onClick={edit ? () => setEditing({ row: i, col: j }) : undefined} onPointerDown={handle ? (ev) => grab(ev, i) : undefined}>
+                    <td key={j} className={cls} onClick={edit ? () => open(i, j) : undefined} onPointerDown={handle ? (ev) => grab(ev, i) : undefined}>
                       {/^https?:\/\//.test(c) ? (
                         <a href={c} target="_blank" rel="noopener noreferrer" title={c} onClick={linkClick(c)}>
                           {c.replace(/^https?:\/\/(www\.)?/, '')}
@@ -319,10 +335,18 @@ export function ListsPanel() {
  * The input for one list cell. Enter or leaving the cell keeps the value, Escape drops it; an
  * Enter that confirms a Japanese conversion belongs to the IME, not to the cell.
  */
-function CellEditor({ t, row, edit, shown, done }: { t: Table; row: number; edit: CellEdit; shown: string; done: (value: string | null, step?: 1 | -1) => void }) {
+function CellEditor({ t, row, edit, shown, partOf, done }: { t: Table; row: number; edit: CellEdit; shown: string; partOf: CellField | null; done: (value: string | null, step?: 1 | -1) => void }) {
   const doc = useStore(shownDoc);
   // Enter ends the edit and takes the input away, which blurs it: the value is kept only once.
   const left = useRef(false);
+  const held = useRef<HeldTexts | null>(null);
+  const [filledFrom] = useState(() => partOf && cellValue(doc, edit.on, t.refs[row], partOf));
+  useLayoutEffect(() => {
+    if (!partOf) return;
+    const texts = useStore.getState().holdTexts(t.refs[row].map((id) => ({ id, field: partOf })));
+    held.current = texts;
+    return () => texts?.release();
+  }, []);
   if (edit.kind === 'signal') {
     const e = doc.edges.find((x) => x.id === t.refs[row][0]);
     return (
@@ -345,11 +369,13 @@ function CellEditor({ t, row, edit, shown, done }: { t: Table; row: number; edit
     );
   }
   // A number column may show a word ("未設定") where there is no number yet.
-  const start = edit.kind === 'number' && !/^-?[\d.]+$/.test(shown) ? '' : shown;
+  const start = filledFrom ?? (edit.kind === 'number' && !/^-?[\d.]+$/.test(shown) ? '' : shown);
   const finish = (value: string | null, step?: 1 | -1) => {
     if (left.current) return;
     left.current = true;
-    done(value === start ? null : value, step);
+    const changed = value === start ? null : value;
+    if (partOf && changed != null) held.current?.change((was) => cellChange(was, partOf, changed));
+    done(partOf ? null : changed, step);
   };
   return (
     <input

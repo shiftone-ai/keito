@@ -13,7 +13,8 @@ import { type PictureDevice, projectPictures } from './pictures';
 import { projectPresence } from './presence';
 import { type Role, readAccess, readAnswer, readArrival, readLetGo, writeCommit, writeCredential } from './protocol';
 import { type LinkRefusal, refusalOf, refusalText } from './refusals';
-import type { TextAt, TextSession } from '../model/target';
+import type { HeldTexts, TextAt, TextSession } from '../model/target';
+import { holdBoardTexts } from './heldTexts';
 import { typeIntoBoard } from './typing';
 import { editNames, operationsOf } from './unsent';
 
@@ -369,6 +370,16 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       const parts = editing() ? tracked(board) : null;
       const session = parts && typeIntoBoard(ydoc, board, at, { origin: drawing, transact: (write) => draw(board, write), outsideHistory, history: parts.history, joins, editing });
       return session && names.typing(session);
+    },
+    /** Hold texts of a board to change them together (see HeldTexts): a step to undo of its own. Null when no longer editing the project. */
+    holdTexts(board: string, ats: readonly TextAt[]): HeldTexts | null {
+      if (!editing()) return null;
+      return holdBoardTexts(ydoc, board, ats, (make) => {
+        const at = editing() ? tracked(board) : null;
+        if (!at) return;
+        at.history.stopCapturing();
+        names.edit(false, () => draw(board, make));
+      });
     },
     /** Add an empty board to the project; returns its id, or null when no longer editing the project. */
     addBoard(title: string, kind: BoardKind): string | null {

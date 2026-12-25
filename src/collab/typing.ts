@@ -99,7 +99,7 @@ export function openText(text: Y.Text, context: TypingContext): TextSession {
 }
 
 /** The text at a place, once there. */
-function textAt(place: TextPlace | null): Y.Text | null {
+export function textAt(place: TextPlace | null): Y.Text | null {
   const text = place?.holder.get(place.key);
   return text instanceof Y.Text ? text : null;
 }
@@ -201,7 +201,7 @@ function openAbsent(doc: Y.Doc, place: () => TextPlace | null, context: Omit<Typ
  * Where a board holds a text typed by hand (see TextAt), there yet or not; null when what it is of
  * is not there: its board deleted, its node or line taken off, or no text of such a node or line.
  */
-function textPlace(ydoc: Y.Doc, board: string, at: TextAt): TextPlace | null {
+export function textPlace(ydoc: Y.Doc, board: string, at: TextAt): TextPlace | null {
   if (!liveBoard(ydoc, board)) return null;
   const node = boardNodes(ydoc, board)?.get(at.id);
   if (node instanceof Y.Map) return nodeTextPlace(node as YMap, at);

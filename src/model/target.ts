@@ -66,6 +66,12 @@ export interface Edits {
    * machine), or where the text is not there.
    */
   typeInto(at: TextAt, joins: boolean): TextSession | null;
+  /**
+   * Hold texts of the board, alongside others typing into them, to change them together once what
+   * they become is known (see HeldTexts). Null where the board takes such a text written whole (a
+   * board of this machine), or takes no edit.
+   */
+  holdTexts(ats: readonly TextAt[]): HeldTexts | null;
   /** Grow a shared node for text received during editing, outside this editor's undo history. */
   growSharedText(id: string, height: number): void;
 }
@@ -96,6 +102,14 @@ export interface TextSession {
   redo(): void;
   /** Stop typing. What was typed stays one step to undo, or (`keep` false) is called off with what joined it, leaving nothing to redo; others' typing stays. */
   end(keep: boolean): void;
+}
+
+/** Texts of the board filled in from one field, which writes them only when it is left (a cell of the lists). */
+export interface HeldTexts {
+  /** Change each text by the delta `by` gives for it as it was when held. What others typed since stays; all of it is one step to undo. */
+  change(by: (was: string) => TextDelta): void;
+  /** Let the texts go. */
+  release(): void;
 }
 
 /** A device of a board of the project: on which board, as which node. */
