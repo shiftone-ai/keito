@@ -66,9 +66,9 @@ test('such a move is offered until it is let go, which is asked about first', as
 });
 
 /** The board `left` on screen with the read of the one its tab was clicked for held up; `finishRead` lets it end, and resolves once it has. */
-async function whileNextLoads(context: BrowserContext, request: APIRequestContext, left: string, next: string) {
+async function whileNextLoads(context: BrowserContext, request: APIRequestContext, left: string, next: string, node: object = box('n1', 0, '前')) {
   for (const id of [left, next])
-    await request.put(`/api/boards/${id}`, { headers: { 'If-Match': '*' }, data: { version: 1, id, meta: { title: id, project: left }, nodes: [box('n1', 0, '前')], edges: [] } });
+    await request.put(`/api/boards/${id}`, { headers: { 'If-Match': '*' }, data: { version: 1, id, meta: { title: id, project: left }, nodes: [node], edges: [] } });
   const page = await openBoard(context, left);
   await page.waitForLoadState('networkidle');
   let release = () => {};
@@ -89,6 +89,7 @@ async function whileNextLoads(context: BrowserContext, request: APIRequestContex
     },
     shown: page.locator('.board-tab.on'),
     textLeft: async () => (await (await request.get(`/api/boards/${left}`)).json()).nodes[0].text,
+    projectOf: async (id: string) => (await (await request.get(`/api/boards/${id}`)).json()).meta.project,
   };
 }
 
@@ -129,4 +130,26 @@ test('a field beside the board keeps the focus when the next board opens', async
   await expect(shown).toContainText('unsaved-focus-next');
   await expect(search).toBeFocused();
   await expect(search).toHaveValue('PC');
+});
+
+test('a project name still being typed is saved to the board left, not to the next one', async ({ context, request }) => {
+  const { page, finishRead, shown, projectOf } = await whileNextLoads(context, request, 'unsaved-project', 'unsaved-project-next');
+  const field = page.locator('aside.inspector').getByLabel('案件名');
+  await field.fill('P-NEW');
+  await finishRead();
+  await expect(shown).toContainText('unsaved-project-next');
+  await field.blur();
+  await page.waitForTimeout(1000);
+  expect([await projectOf('unsaved-project'), await projectOf('unsaved-project-next')]).toEqual(['P-NEW', 'unsaved-project']);
+});
+
+test('a list cell still being filled in is saved when the next board opens', async ({ context, request }) => {
+  const device = { id: 'n1', type: 'device', x: 0, y: 0, w: 160, h: 60, text: '前の機材', maker: '', model: '', category: '', note: '', ports: [] };
+  const { page, finishRead, shown, textLeft } = await whileNextLoads(context, request, 'unsaved-cell', 'unsaved-cell-next', device);
+  await page.getByRole('button', { name: '機材・ケーブル表' }).click();
+  await page.locator('.lists td.editable', { hasText: '前の機材' }).click();
+  await page.locator('.lists td.editing input').fill('新しい機材');
+  await finishRead();
+  await expect(shown).toContainText('unsaved-cell-next');
+  await expect.poll(textLeft).toBe('新しい機材');
 });

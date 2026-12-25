@@ -5,6 +5,7 @@ import { shortcuts } from '../../platform/io';
 import { type Doc, type DocMeta, type Node } from '../../model/types';
 import { useShallow } from 'zustand/react/shallow';
 import { useState } from 'react';
+import { writtenOnLeave } from '../boardTyping';
 import { composing } from '../keys';
 import { Revisions } from '../Revisions';
 import { useFieldBurst } from '../burst';
@@ -26,6 +27,7 @@ function ProjectField({ value }: { value: string }) {
     <label className="field">
       <span>案件名</span>
       <input
+        {...writtenOnLeave}
         list="keito-meta-projects"
         value={draft ?? value}
         onChange={(e) => setDraft(e.target.value)}

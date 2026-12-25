@@ -195,8 +195,8 @@ describe('edits made while another board is loading', () => {
 });
 
 describe('text being typed on the board when another board has loaded', () => {
-  /** `typed` as the text of n1, held outside the board until it is committed; the IME converts it until `convert` is called. */
-  async function typing(typed: string) {
+  /** `typed` as the text of n1 (null: as it was), held outside the board until it is committed; the IME converts it until `convert` is called. */
+  async function typing(typed: string | null) {
     const page = await start('a', 'b', 'c');
     const { attachTyping } = await import('../src/model/store');
     let convert = () => {};
@@ -205,7 +205,7 @@ describe('text being typed on the board when another board has loaded', () => {
     });
     let held = true;
     const commit = vi.fn(() => {
-      if (held) page.state().updateNode('n1', { text: typed });
+      if (held && typed !== null) page.state().updateNode('n1', { text: typed });
       held = false;
     });
     onTestFinished(attachTyping({ converting: () => converting, commit }));
@@ -221,6 +221,18 @@ describe('text being typed on the board when another board has loaded', () => {
     expect(now()).toBe('a');
     expect(state().doc.nodes[0]).toMatchObject({ text: 'typed' });
     expect(state().selection).toEqual([]);
+  });
+
+  it('leaves no shape selected for the keys typed on, once a conversion is called off with the text as it was', async () => {
+    const { state, click, wait, now, convert } = await typing(null);
+    click('b');
+    await wait(150);
+    convert();
+    await wait(50);
+    expect(now()).toBe('a');
+    expect(state().selection).toEqual([]);
+    await wait(100);
+    expect(now()).toBe('b');
   });
 
   it.each([

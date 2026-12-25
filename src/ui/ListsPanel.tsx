@@ -9,6 +9,7 @@ import { kindOf } from '../model/kinds';
 import { allSignals, groupSignals } from '../model/signals';
 import { runsOnOf } from '../model/shared';
 import { reveal, shownDoc, useStore, useTakes } from '../model/store';
+import { writtenOnLeave } from './boardTyping';
 import { openExport } from './ExportPanel';
 import { useProject } from './Shared';
 import { ICON } from './icons';
@@ -379,6 +380,7 @@ function CellEditor({ t, row, edit, shown, partOf, done }: { t: Table; row: numb
   };
   return (
     <input
+      {...writtenOnLeave}
       autoFocus
       defaultValue={start}
       inputMode={edit.kind === 'number' ? 'decimal' : undefined}

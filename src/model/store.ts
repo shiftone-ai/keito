@@ -120,7 +120,7 @@ export interface OperationEvent extends EditOperation {
   phase: 'begin' | 'commit' | 'cancel';
 }
 
-/** Text typed on the board that its fields hold until they are left. */
+/** Text typed for the board (on it, or in a panel) that its fields hold until they are left. */
 export interface BoardTyping {
   /** Resolves once the IME's conversion under way has ended; null when there is none. */
   converting(): Promise<void> | null;
@@ -1255,8 +1255,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         const converted = target.local && boardTyping?.converting();
         if (converted) await converted;
         if (superseded()) return 'superseded';
-        const committed = target.local && commitTyping();
-        if (converted || committed) continue;
+        const beforeCommit = useStore.getState().doc;
+        if (target.local) boardTyping?.commit();
+        if (converted || useStore.getState().doc !== beforeCommit) {
+          set({ selection: [] });
+          continue;
+        }
         target.edits.keepSteps(useStore.getState());
         show(doc);
         if (request.node) showAt(request.node);
@@ -1265,15 +1269,6 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     } finally {
       if (loading === request) loading = undefined;
     }
-  }
-
-  /** Write the text still being typed to the board; whether that changed it. The keys typed on after it are then for no shape. */
-  function commitTyping(): boolean {
-    const before = useStore.getState().doc;
-    boardTyping?.commit();
-    if (useStore.getState().doc === before) return false;
-    set({ selection: [] });
-    return true;
   }
 
   /** A board that could not be read (deleted elsewhere, or its file broken): the list follows, and the user is told. */

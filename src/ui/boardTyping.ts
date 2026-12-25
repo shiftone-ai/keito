@@ -1,6 +1,9 @@
 import type { BoardTyping } from '../model/store';
 
-/** The text typed on the board of this page, followed through its fields and the IME's conversions (see attachTyping). */
+/** Put on every field that writes to the board only when it is left: switching boards leaves it first, the others keep the focus. */
+export const writtenOnLeave = { 'data-written-on-leave': '' };
+
+/** The text typed for the board of this page, followed through its fields and the IME's conversions (see attachTyping). */
 export function pageTyping(): BoardTyping {
   let conversion: { ended: Promise<void>; end: () => void } | null = null;
   const start = () => {
@@ -20,7 +23,7 @@ export function pageTyping(): BoardTyping {
     converting: () => conversion?.ended ?? null,
     commit: () => {
       const field = document.activeElement;
-      if (field instanceof HTMLElement && field.matches('.text-editor')) field.blur();
+      if (field instanceof HTMLElement && 'writtenOnLeave' in field.dataset) field.blur();
     },
   };
 }

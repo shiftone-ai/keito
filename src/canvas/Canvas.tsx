@@ -21,6 +21,7 @@ import { EmptyProject } from '../ui/SharedBoards';
 import { Participants } from '../ui/Participants';
 import { ContextMenu } from './ContextMenu';
 import { composing, isCatcher, isField, onControl, overBoard } from '../ui/keys';
+import { writtenOnLeave } from '../ui/boardTyping';
 import { type Corner, type Drag, type Ghost, type Plan, SIDES, ACCENT, callOff, canConnect, endDrag, lostTarget, st } from './drag';
 import { PeerMarks } from './PeerMarks';
 import { planConnect, planReconnect, planSpawn, ConnectGhost } from './connect';
@@ -1501,6 +1502,7 @@ function TextEditor({ id }: { id: string }) {
     >
       <div
         ref={ref}
+        {...writtenOnLeave}
         className="text-editor"
         contentEditable
         suppressContentEditableWarning
