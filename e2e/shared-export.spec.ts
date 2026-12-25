@@ -49,6 +49,12 @@ async function saved(page: Page, button: string): Promise<Buffer> {
   return readFileSync(await (await download).path());
 }
 
+async function openFile(page: Page, file: string): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'ファイルを開く' }).click();
+  await (await chooser).setFiles({ name: '図面.keito.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+}
+
 const showsPictureColour = (page: Page, png: Buffer) =>
   page.evaluate(async (data) => {
     const img = new Image();
@@ -101,9 +107,7 @@ test('a shared board is exported with its pictures in every form while another m
   await edits;
 
   await panel(a).getByRole('button', { name: '×' }).click();
-  const chooser = a.waitForEvent('filechooser');
-  await a.getByRole('button', { name: 'ファイルを開く' }).click();
-  await (await chooser).setFiles({ name: '図面.keito.json', mimeType: 'application/json', buffer: Buffer.from(file) });
+  await openFile(a, file);
   await expect(a.locator('.board-switch')).not.toHaveText(/（共有中）/);
   await expect(a.locator('.save-state')).toHaveText('フォルダに保存済み');
   expect(a.url()).not.toContain(doc.id);
@@ -134,4 +138,35 @@ test('an export says which pictures of a shared board it lacks, and has them onc
   const whole = JSON.parse((await saved(b, 'keito ファイルを保存')).toString()) as Doc;
   expect(whole.nodes.map((n) => n.type)).toContain('image');
   await expect(panel(b).locator('.info')).toHaveText('keito ファイルを保存しました。');
+});
+
+test('the whole shared project is exported as keito files with the pictures of a board not on screen', async ({ browser }) => {
+  const a = await newBrowser(browser);
+  await insertPicture(a);
+  await a.locator('.board-tab.add').click();
+  await a.locator('.new-board .kind-card', { hasText: '自由ボード' }).click();
+  await a.locator('.new-board input').fill('照明');
+  await a.locator('.new-board button', { hasText: '追加する' }).click();
+  await expect(a.locator('.board-tab.on')).toHaveText('照明');
+  await expect(a.locator('#canvas image')).toHaveCount(0);
+
+  await openExport(a, 'データ');
+  await panel(a).getByRole('button', { name: /^案件まるごと/ }).click();
+  const zip = await JSZip.loadAsync(await saved(a, 'keito ファイルをまとめて保存（ZIP）'));
+  expect(Object.keys(zip.files).sort()).toEqual(['照明.keito.json', '配置.keito.json']);
+  const doc = JSON.parse(await zip.file('配置.keito.json')!.async('string')) as Doc;
+  expect(doc.nodes.filter((n) => n.type === 'image')).toEqual([expect.objectContaining({ src: expect.stringMatching(/^data:image\/svg\+xml;/) })]);
+});
+
+test('a board of this machine left with a reference to a picture of a shared project is saved to a file without it, as the export says', async ({ page }) => {
+  const image = { id: 'img1', type: 'image', x: 0, y: 0, w: 240, h: 120, text: '図面', src: `shared:${'0'.repeat(24)}.svg` };
+  const note = { id: 't1', type: 'text', x: 0, y: 200, w: 160, h: 40, text: 'メモ' };
+  await page.goto('/');
+  await openFile(page, JSON.stringify({ version: 1, id: 'old', meta: { title: '以前の書き出し', project: '' }, nodes: [image, note], edges: [] }));
+  await expect(page.locator('#canvas .picture-state')).toHaveCount(1);
+
+  await openExport(page, 'データ');
+  await expect(panel(page).locator('.error')).toContainText('その画像を除いて保存します');
+  const doc = JSON.parse((await saved(page, 'keito ファイルを保存')).toString()) as Doc;
+  expect(doc.nodes.map((n) => n.id)).toEqual(['t1']);
 });

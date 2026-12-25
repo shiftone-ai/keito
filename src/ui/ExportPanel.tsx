@@ -156,7 +156,7 @@ export function ExportPanel() {
       </p>
     )
   );
-  const standaloneBoard = (d: Doc): Doc => (pictures ? { ...withCarried(d, carried), revisions: undefined } : d);
+  const standaloneBoard = (d: Doc): Doc => ({ ...withCarried(d, carried), ...(pictures && { revisions: undefined }) });
   const [scale, setScale] = useState(2);
   const [msg, setMsg] = useState('');
 
