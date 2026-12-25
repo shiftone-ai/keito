@@ -752,11 +752,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** Delete a board of this machine's store; the one on screen gives way to the first that can be read, or a new one. */
   function removeLocal(id: string): boolean {
+    const onScreen = () => !!target.local && id === useStore.getState().doc.id;
     const lock = () => {
-      if (id === useStore.getState().doc.id) set({ deleting: id, editing: null });
+      if (onScreen()) set({ deleting: id, editing: null });
     };
     void run(async (b) => {
-      if (id === useStore.getState().doc.id) save.cancel();
+      if (onScreen()) save.cancel();
       lock();
       const removal = { id, done: b.remove(id) };
       removing = removal;
@@ -770,7 +771,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       }
       if (!active()) return;
       lock();
-      if (id === useStore.getState().doc.id) {
+      if (onScreen()) {
         removed = id;
         save.setStored(useStore.getState().doc);
       }
@@ -1110,6 +1111,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const was = useStore.getState();
       if (!starting) target.edits.keepSteps(was);
       resetSession(was.doc, was.doc);
+      set({ deleting: null });
       const shared = sharedTarget(join.project, project, {
         get: useStore.getState,
         set,

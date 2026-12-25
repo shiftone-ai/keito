@@ -140,6 +140,31 @@ describe('text being typed on a board of this machine while a shared project ope
     expect(box.kept.get('local')?.doc.meta.title).toBe('typed');
   });
 
+  it.each([
+    ['is being deleted', 200, 0],
+    ['is deleted and the next one is loading', 0, 200],
+  ])('opens a project whose board has the id of the one on screen, while that one %s', async (_when, removal, delay) => {
+    const { createEditSession } = await import('../src/model/store');
+    const session = createEditSession();
+    sessions.push(session);
+    const { backend, box } = versionedDisk([blank(seed.board.id), blank('other')]);
+    await session.boot(backend);
+    const s = () => session.useStore.getState();
+    expect(s().doc.id).toBe(seed.board.id);
+    const remove = backend.remove;
+    vi.spyOn(backend, 'remove').mockImplementation(async (id) => {
+      await new Promise((done) => setTimeout(done, removal));
+      await remove(id);
+    });
+    s().deleteBoard(seed.board.id);
+    box.delay = delay;
+    expect(await session.openCollab({ server: server.url, project: seed.id, token })).toBe(true);
+    await until(() => !box.kept.has(seed.board.id));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(s().collab?.project).toBe(seed.id);
+    expect(s().deleting).toBeNull();
+  });
+
   it('is not committed for a project given up by going back to the board on screen during the conversion', async () => {
     const { s, commit, opened, convert } = await opening();
     s().openBoard('local');
