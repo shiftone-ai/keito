@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { joinInAddress } from './collab/join';
 import { SHARED_PROJECTS } from './collab/trial';
-import { boot, openCollab, useStore } from './model/store';
+import { attachTyping, boot, openCollab, useStore } from './model/store';
 import './styles.css';
+import { pageTyping } from './ui/boardTyping';
 import './ui/tips';
+
+attachTyping(pageTyping());
 
 const opening = (SHARED_PROJECTS && joinInAddress()) || undefined;
 // In the desktop app, boards are kept through its own store; in a browser, the one found (see connect).

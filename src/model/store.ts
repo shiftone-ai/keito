@@ -120,6 +120,14 @@ export interface OperationEvent extends EditOperation {
   phase: 'begin' | 'commit' | 'cancel';
 }
 
+/** Text typed for the board (on it, or in a panel) that its fields hold until they are left. */
+export interface BoardTyping {
+  /** Resolves once the IME's conversion under way has ended; null when there is none. */
+  converting(): Promise<void> | null;
+  /** Write the text typed so far to the board, its field left. */
+  commit(): void;
+}
+
 export interface State {
   /** The open board as it is now, also while an older state of it is on screen (what the screen shows: shownDoc). */
   doc: Doc;
@@ -303,6 +311,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     operations.add(listener);
     return () => { operations.delete(listener); };
   }
+  let boardTyping: BoardTyping | null = null;
+  /** Tell the session of the text typed on the board outside it, for a switch to another board to keep; returns how to stop. */
+  function attachTyping(typing: BoardTyping): () => void {
+    boardTyping = typing;
+    return () => { if (boardTyping === typing) boardTyping = null; };
+  }
   function checkpoint(context: Partial<EditOperation> = {}): void {
     const s = useStore.getState();
     if (!active() || s.viewing || (context.board !== undefined && context.board !== s.doc.id)) return;
@@ -437,6 +451,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         // Not started over: a new request supersedes the load under way, so a key held down would
         // keep the board from opening.
         if (id === loading?.id) return;
+        loading = undefined;
         if (!target.boards.open(id)) openLocal(id);
       },
       newBoard: (doc = emptyDoc()) => void run(async (b, current) => {
@@ -664,12 +679,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         }),
       deleteSharedDevice: (nodeId) => (target.devices ? void target.devices.remove(nodeId) : refuse()),
       openAt: (boardId, nodeId) => {
+        if (loading && boardId === loading.id && boardId !== get().doc.id) return void (loading.node = nodeId);
+        loading = undefined;
         // A shared project's board is put on screen at once (see collab/tabs.ts).
-        if (!target.local && (boardId === get().doc.id || target.boards.open(boardId))) return showAt(nodeId);
-        void run(async (b) => {
-          if (boardId !== get().doc.id && (await switchTo(b, boardId)) !== 'shown') return;
-          showAt(nodeId);
-        });
+        if (boardId === get().doc.id || (!target.local && target.boards.open(boardId))) return showAt(nodeId);
+        void run(async (b) => void (await switchTo(b, boardId, nodeId)));
       },
       deleteBoard: (id) => {
         if (!target.boards.remove(id)) removeLocal(id);
@@ -1200,7 +1214,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    * The latest request to open a board, until its load ends or is cancelled: an earlier one that
    * finishes later is dropped.
    */
-  let loading: { id: string } | undefined;
+  let loading: { id: string; node?: string } | undefined;
 
   /** The id of the board being loaded, if any. */
   const boardLoading = (): string | undefined => loading?.id;
@@ -1221,8 +1235,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    * 'superseded' when another board was asked for meanwhile (that one is shown, not this);
    * 'unreadable' when it cannot be read.
    */
-  async function switchTo(b: Backend, id: string): Promise<'shown' | 'stayed' | 'superseded' | 'unreadable'> {
-    const request = { id };
+  async function switchTo(b: Backend, id: string, node?: string): Promise<'shown' | 'stayed' | 'superseded' | 'unreadable'> {
+    const request: NonNullable<typeof loading> = { id, node };
     loading = request;
     const current = scope();
     const superseded = () => !current() || loading !== request;
@@ -1238,8 +1252,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         // Not for a board of a shared project: it changes as others edit it, which would start the load over and over.
         const changedWhileLoading = target.local && useStore.getState().doc !== beforeLoad;
         if (changedWhileLoading) continue;
+        const converted = target.local && boardTyping?.converting();
+        if (converted) await converted;
+        if (superseded()) return 'superseded';
+        const beforeCommit = useStore.getState().doc;
+        if (target.local) boardTyping?.commit();
+        if (converted || useStore.getState().doc !== beforeCommit) {
+          set({ selection: [] });
+          continue;
+        }
         target.edits.keepSteps(useStore.getState());
         show(doc);
+        if (request.node) showAt(request.node);
         return 'shown';
       }
     } finally {
@@ -2005,12 +2029,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;
