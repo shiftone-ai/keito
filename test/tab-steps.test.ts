@@ -269,14 +269,13 @@ describe('text being typed on the board while a new one is made', () => {
     expect(written()).toMatchObject({ text: 'typed' });
   });
 
-  it('is not committed, nor the new board made, once another board is chosen during the conversion', async () => {
-    const { box, click, convert, commit, wait, shown } = await making();
+  it('is saved to the board left, with no new board made, once another board is chosen during the conversion', async () => {
+    const { box, click, convert, shown, written } = await making();
     click('c');
     convert();
-    await wait(50);
-    expect(commit).not.toHaveBeenCalled();
     expect(await shown()).toBe('c');
-    expect(box.kept.has('new')).toBe(false);
+    expect(written()).toMatchObject({ text: 'typed' });
+    expect([...box.kept.keys()]).toEqual(['a', 'b', 'c']);
   });
 
   it('stays on the board if it could not be saved and the user keeps it', async () => {
@@ -335,6 +334,94 @@ describe('the board on screen deleted, while the next one loads', () => {
     await wait(50);
     click('c');
     expect(await shown()).toBe('c');
+  });
+
+  it.each([
+    ['once it is deleted', 0],
+    ['while it is being deleted', 200],
+  ])('is neither saved nor asked about when just edited and left for another board %s', async (_when, removal) => {
+    const { backend, box, state, click, wait, shown } = await start('a', 'b', 'c');
+    const remove = backend.remove;
+    vi.spyOn(backend, 'remove').mockImplementation(async (id) => {
+      await new Promise((done) => setTimeout(done, removal));
+      await remove(id);
+    });
+    const save = vi.spyOn(backend, 'save');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    state().mutate((d) => ({ ...d, meta: { ...d.meta, title: 'a edited' } }));
+    state().deleteBoard('a');
+    await wait(50);
+    click('c');
+    expect(await shown()).toBe('c');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(save.mock.calls.filter(([doc]) => doc.id === 'a')).toEqual([]);
+    expect(box.kept.has('a')).toBe(false);
+  });
+
+  it('is saved when left for another board while its deletion is under way, and that fails', async () => {
+    const { backend, box, state, click, wait, shown } = await start('a', 'b', 'c');
+    vi.spyOn(backend, 'remove').mockImplementation(async () => {
+      await new Promise((done) => setTimeout(done, 200));
+      throw new Error('store unavailable');
+    });
+    state().mutate((d) => ({ ...d, meta: { ...d.meta, title: 'a edited' } }));
+    state().deleteBoard('a');
+    await wait(50);
+    click('c');
+    expect(await shown()).toBe('c');
+    expect(box.kept.get('a')?.doc.meta.title).toBe('a edited');
+  });
+
+  it.each([
+    ['the first that can be read', ['a', 'b', 'c'], 'b'],
+    ['a new one', ['a', 'c'], undefined],
+  ])('gives way to %s when the board chosen meanwhile cannot be read', async (_what, ids, next) => {
+    const { box, state, click, wait, shown } = await start(...ids);
+    state().deleteBoard('a');
+    await wait(50);
+    box.kept.delete('c');
+    click('c');
+    const id = await shown();
+    if (next) expect(id).toBe(next);
+    else expect(['a', 'c']).not.toContain(id);
+    state().mutate((d) => ({ ...d, meta: { ...d.meta, title: 'edited' } }));
+    expect(state().doc.meta.title).toBe('edited');
+  });
+
+  it('gives way to the next one when a new board asked for meanwhile cannot be made', async () => {
+    const { backend, state, wait, shown } = await start('a', 'b');
+    vi.spyOn(backend, 'putAsset').mockRejectedValue(new Error('store unavailable'));
+    backend.assets = true;
+    state().deleteBoard('a');
+    await wait(50);
+    state().newBoard({ ...blank('new'), nodes: [{ id: 'p', type: 'image', x: 0, y: 0, w: 10, h: 10, src: 'data:image/png;base64,AAAA', text: '' }] });
+    expect(await shown()).toBe('b');
+  });
+
+  it('gives way to the next one when a device on it is asked for', async () => {
+    const { state, wait, shown } = await start('a', 'b');
+    state().deleteBoard('a');
+    await wait(50);
+    state().openAt('a', 'n1');
+    expect(await shown()).toBe('b');
+  });
+
+  it('gives way to the next one when the list of boards cannot be read', async () => {
+    const { backend, state, shown } = await start('a', 'b');
+    vi.spyOn(backend, 'list').mockRejectedValueOnce(new Error('store unavailable'));
+    state().deleteBoard('a');
+    expect(await shown()).toBe('b');
+  });
+
+  it('is replaced only once when the next one cannot be shown', async () => {
+    const { backend, state, wait } = await start('a', 'b');
+    const load = vi.spyOn(backend, 'load').mockImplementation(async () => {
+      if (load.mock.calls.length > 20) return new Promise<never>(() => {});
+      return { ...blank('b'), nodes: null as never };
+    });
+    state().deleteBoard('a');
+    await wait(500);
+    expect(load.mock.calls.length).toBeLessThan(5);
   });
 
   it('takes edits again if it could not be deleted', async () => {

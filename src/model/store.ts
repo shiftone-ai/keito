@@ -484,7 +484,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           show(next);
           await save.persist(next);
         } finally {
-          if (loading === request) loading = undefined;
+          endLoad(request);
         }
       }),
       nameState: (name) => void inStore((b, current) => naming(current, async () => {
@@ -687,6 +687,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       deleteSharedDevice: (nodeId) => (target.devices ? void target.devices.remove(nodeId) : refuse()),
       openAt: (boardId, nodeId) => {
         if (loading && boardId === loading.id && boardId !== get().doc.id) return void (loading.node = nodeId);
+        if (boardId === get().doc.id && beingDeleted(get())) return;
         loading = undefined;
         // A shared project's board is put on screen at once (see collab/tabs.ts).
         if (boardId === get().doc.id || (!target.local && target.boards.open(boardId))) return showAt(nodeId);
@@ -757,34 +758,68 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     void run(async (b) => {
       if (id === useStore.getState().doc.id) save.cancel();
       lock();
-      await b.remove(id);
+      const removal = { id, done: b.remove(id) };
+      removing = removal;
+      try {
+        await removal.done;
+      } catch (e) {
+        if (useStore.getState().deleting === id) set({ deleting: null });
+        throw e;
+      } finally {
+        if (removing === removal) removing = undefined;
+      }
       if (!active()) return;
       lock();
-      const boards = await b.list();
-      if (!active()) return;
-      // A deleted fellow of the project is no longer written to when something shared changes.
-      set({ boards, others: useStore.getState().others.filter((d) => d.id !== id) });
-      if (id !== useStore.getState().doc.id) return;
-      const current = scope();
-      const request = { id };
-      loading = request;
+      if (id === useStore.getState().doc.id) {
+        removed = id;
+        save.setStored(useStore.getState().doc);
+      }
+      if (loading?.id === id) loading = undefined;
       try {
-        let next: Doc | null = null;
-        for (const info of boards) {
+        const boards = await b.list();
+        if (active()) set({ boards });
+      } finally {
+        // A deleted fellow of the project is no longer written to when something shared changes.
+        set((s) => ({ boards: s.boards.filter((x) => x.id !== id), others: s.others.filter((d) => d.id !== id) }));
+        replaceRemoved();
+      }
+    });
+    return true;
+  }
+
+  /** The deletion under way, for leaving its board to wait for. */
+  let removing: { id: string; done: Promise<void> } | undefined;
+  /** The board on screen, once deleted by the user here. */
+  let removed: string | undefined;
+
+  /** Put the first board that can be read, or a new one, in place of the deleted one on screen, unless another is on its way there. */
+  function replaceRemoved(): void {
+    if (!active() || !removed || loading) return;
+    void run(async (b, current) => {
+      const request = { id: '' };
+      loading = request;
+      const superseded = () => !current() || loading !== request;
+      try {
+        for (const info of useStore.getState().boards) {
           request.id = info.id;
-          next = await loadWritten(b, info.id);
-          if (!current() || loading !== request) return;
-          if (next) break;
+          const next = await loadWritten(b, info.id);
+          if (superseded()) return;
+          if (next) return show(next);
         }
-        if (next) return show(next);
-        next = emptyDoc();
+        const next = emptyDoc();
         show(next);
         await save.persist(next);
       } finally {
         if (loading === request) loading = undefined;
       }
-    }, () => useStore.getState().deleting === id && set({ deleting: null }));
-    return true;
+    });
+  }
+
+  /** A request to put a board on screen has ended, whether it did or not. */
+  function endLoad(request: typeof loading): void {
+    if (loading !== request) return;
+    loading = undefined;
+    replaceRemoved();
   }
 
   /** Deleted boards that can be put back (none before storage is connected). */
@@ -804,13 +839,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   }
 
   /** Run a storage action; a failure is said, and marks the board unsaved only if it is. */
-  async function run(fn: StoreAction, failed?: () => unknown): Promise<void> {
+  async function run(fn: StoreAction): Promise<void> {
     if (!backend) return;
     const current = scope();
     try {
       await fn(backend, current);
     } catch (e) {
-      failed?.();
       if (!current()) return;
       // Written elsewhere since it was read here: the user settles it (see resolveConflict).
       if (e instanceof Conflict) return void save.enterConflict('conflict');
@@ -907,7 +941,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // Only a board that changed since it was opened (or last kept) has anything to keep.
     const changed = () => {
       const { doc, ready, saving } = useStore.getState();
-      return ready && saving !== 'conflict' && !!snapBase && snapBase.id === doc.id && fingerprint(doc) !== fingerprint(snapBase);
+      return ready && !beingDeleted(useStore.getState()) && saving !== 'conflict' && !!snapBase && snapBase.id === doc.id && fingerprint(doc) !== fingerprint(snapBase);
     };
     if (!changed()) return;
     await keepBase(b);
@@ -995,6 +1029,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     generation++;
     shownBoards++;
     loading = undefined;
+    removed = undefined;
     clearTimeout(pushTimer);
     pushTimer = undefined;
     clearTimeout(rereadTimer);
@@ -1099,7 +1134,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       shared.start();
       return true;
     } finally {
-      if (!starting && loading === request) loading = undefined;
+      if (!starting) endLoad(request);
     }
   }
 
@@ -1237,8 +1272,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   const boardLoading = (): string | undefined => loading?.id;
 
   /** Leave the board on screen: its state kept in the history, its changes written (or let go). */
-  function leave(): Promise<boolean> {
+  async function leave(): Promise<boolean> {
     commitOperation();
+    const { doc } = useStore.getState();
+    if (removing?.id === doc.id && doc !== save.stored()) await removing.done.catch(() => {});
+    if (removed === doc.id) return true;
     return target.saving.leave();
   }
   /** Leave the board on screen with the text being typed on it, anew for each change since it was as `left`; whether another may take its place now. */
@@ -1299,17 +1337,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         return 'shown';
       }
     } finally {
-      if (loading === request) loading = undefined;
+      endLoad(request);
     }
   }
 
   /** A board that could not be read (deleted elsewhere, or its file broken): the list follows, and the user is told. */
   async function reportUnreadable(b: Backend, current: () => boolean): Promise<void> {
+    const replacing = !!removed || !current();
     const boards = await b.list();
     if (!active()) return;
     set({ boards });
-    if (!current()) return;
-    showAddress(useStore.getState().doc.id);
+    if (!current() && !replacing) return;
+    if (!replacing) showAddress(useStore.getState().doc.id);
     void tell('そのボードを開けませんでした（ほかの場所で削除されたか、ファイルが読めない状態です）。');
   }
 
@@ -1342,6 +1381,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** What follows in this machine's store from a change on screen. */
   function changed(s: State, prev: State): void {
+    if (beingDeleted(s)) return;
     keepHistory(s, prev);
     stampShared(s, prev);
     followProject(s, prev);

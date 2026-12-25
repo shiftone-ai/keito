@@ -140,18 +140,24 @@ describe('text being typed on a board of this machine while a shared project ope
     expect(box.kept.get('local')?.doc.meta.title).toBe('typed');
   });
 
-  it.each([
-    ['going back to the board on screen', 'local'],
-    ['choosing another board', 'other'],
-  ])('is not committed for a project given up by %s during the conversion', async (_how, chosen) => {
-    const { box, s, commit, opened, convert } = await opening();
-    box.delay = 50;
-    s().openBoard(chosen);
+  it('is not committed for a project given up by going back to the board on screen during the conversion', async () => {
+    const { s, commit, opened, convert } = await opening();
+    s().openBoard('local');
     convert();
     expect(await opened).toBe(false);
     expect(commit).not.toHaveBeenCalled();
-    await until(() => s().doc.id === chosen);
+    expect(s()).toMatchObject({ collab: null, doc: { id: 'local' } });
+  });
+
+  it('is saved to the board left, the project given up, once another board is chosen during the conversion', async () => {
+    const { box, s, opened, convert } = await opening();
+    box.delay = 50;
+    s().openBoard('other');
+    convert();
+    expect(await opened).toBe(false);
+    await until(() => s().doc.id === 'other');
     expect(s().collab).toBeNull();
+    expect(box.kept.get('local')?.doc.meta.title).toBe('typed');
   });
 
   it('keeps the board on screen if it could not be saved and the user keeps it', async () => {
