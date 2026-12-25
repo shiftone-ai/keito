@@ -31,8 +31,7 @@ export class CommandRefusal extends Error {
 
 type Read<T> = (v: unknown, at: string) => T;
 type Fields = Record<string, unknown>;
-/** A text set whole, or put after what is there. */
-type Written = string | { append: string };
+type WholeOrAppended = string | { append: string };
 type NewPort = Omit<Port, 'id'>;
 
 const isRecord = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -67,7 +66,7 @@ const readEnd: Read<EdgeEnd> = (v, at) => {
   if (!end || Object.keys(v as object).some((key) => !Object.hasOwn(end, key))) throw new CommandRefusal('malformed', at);
   return end;
 };
-const orAppended = (whole: Read<string>): Read<Written> => (v, at) => (isRecord(v) ? (readFields(v, at, { append: readText }, ['append']) as { append: string }) : whole(v, at));
+const orAppended = (whole: Read<string>): Read<WholeOrAppended> => (v, at) => (isRecord(v) ? (readFields(v, at, { append: readText }, ['append']) as { append: string }) : whole(v, at));
 
 const isCount: Check = (v) => Number.isInteger(v) && (v as number) >= 1;
 const isHex: Check = (v) => typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v);
@@ -96,9 +95,9 @@ const readNewDevice: Read<Partial<DeviceNode> & { text: string; ports?: NewPort[
 const readNewLine: Read<Partial<Edge> & Pick<Edge, 'from' | 'to'>> = (v, at) =>
   readFields(v, at, { ...LINE_VALUES, label: readText, note: readText }, ['from', 'to']) as unknown as Partial<Edge> & Pick<Edge, 'from' | 'to'>;
 
-const readDeviceChange: Read<Fields & { text?: Written; note?: Written }> = (v, at) => readFields(v, at, { ...DEVICE_VALUES, text: orAppended(readName), note: orAppended(readText) });
-const readPortChange: Read<Partial<Omit<NewPort, 'name'>> & { name?: Written }> = (v, at) => readFields(v, at, { ...PORT_VALUES, name: orAppended(readText) });
-const readLineChange: Read<Partial<Omit<Edge, 'label' | 'note'>> & { label?: Written; note?: Written }> = (v, at) => readFields(v, at, { ...LINE_VALUES, label: orAppended(readText), note: orAppended(readText) });
+const readDeviceChange: Read<Fields & { text?: WholeOrAppended; note?: WholeOrAppended }> = (v, at) => readFields(v, at, { ...DEVICE_VALUES, text: orAppended(readName), note: orAppended(readText) });
+const readPortChange: Read<Partial<Omit<NewPort, 'name'>> & { name?: WholeOrAppended }> = (v, at) => readFields(v, at, { ...PORT_VALUES, name: orAppended(readText) });
+const readLineChange: Read<Partial<Omit<Edge, 'label' | 'note'>> & { label?: WholeOrAppended; note?: WholeOrAppended }> = (v, at) => readFields(v, at, { ...LINE_VALUES, label: orAppended(readText), note: orAppended(readText) });
 const readDeviceAt: Read<DeviceAt> = (v, at) => {
   const { board, device } = readFields(v, at, { board: readName, device: readName }, ['board', 'device']);
   return { board: board as string, node: device as string };
@@ -139,8 +138,7 @@ const ID_PREFIX: Partial<Record<Command['type'], string>> = { addDevice: 'dev', 
 /** The id of what a command adds, made from a UUID; undefined for a command that adds nothing. */
 export const addedId = ({ type }: Command, uuid: string): string | undefined => ID_PREFIX[type] && `${ID_PREFIX[type]}-${uuid}`;
 
-/** Lines drawn between boxes, with no port: the kinds of node the app pulls them from, and a dot where lines meet. */
-const PORTLESS: ReadonlySet<string> = new Set(['shape', 'sticky', 'text', 'junction']);
+const JOINED_WITHOUT_PORT: ReadonlySet<string> = new Set(['shape', 'sticky', 'text', 'junction']);
 
 function deviceOn(doc: Doc, id: string, at = 'command.device'): DeviceNode {
   const node = doc.nodes.find((n) => n.id === id);
@@ -158,12 +156,11 @@ function portAtEnd(doc: Doc, end: EdgeEnd, at: string): Port | undefined {
   const node = doc.nodes.find((n) => n.id === end.node);
   if (!node) throw new CommandRefusal('missing', at);
   if (node.type === 'device') return end.port === undefined ? undefined : portOf(node, end.port, `${at}.port`);
-  if (end.port !== undefined || !PORTLESS.has(node.type)) throw new CommandRefusal('invalid', at);
+  if (end.port !== undefined || !JOINED_WITHOUT_PORT.has(node.type)) throw new CommandRefusal('invalid', at);
   return undefined;
 }
 
-/** The type of a line between two ends, or that of the ports it joins when it has none given. */
-function checkedSignal(doc: Doc, { from, to }: Pick<Edge, 'from' | 'to'>, given: string | undefined, at: string): string {
+function signalOfAllowedLine(doc: Doc, { from, to }: Pick<Edge, 'from' | 'to'>, given: string | undefined, at: string): string {
   const [out, into] = [portAtEnd(doc, from, `${at}.from`), portAtEnd(doc, to, `${at}.to`)];
   if (from.node === to.node) throw new CommandRefusal('invalid', `${at}.to`);
   const signal = given ?? out?.signal ?? into?.signal ?? junctionSignal(doc, to.node) ?? junctionSignal(doc, from.node) ?? 'flow';
@@ -178,7 +175,7 @@ function placeOfNew(doc: Doc): { x: number; y: number } {
   return box ? { x: Math.round(box.x), y: Math.round(box.y + box.h + 100) } : { x: 80, y: 80 };
 }
 
-function writeText(ydoc: Y.Doc, board: string, at: TextAt, value: Written | undefined): void {
+function writeText(ydoc: Y.Doc, board: string, at: TextAt, value: WholeOrAppended | undefined): void {
   if (value === undefined) return;
   const place = textPlace(ydoc, board, at);
   if (!place) throw new CommandRefusal('missing', `command.set.${at.field}`);
@@ -188,8 +185,7 @@ function writeText(ydoc: Y.Doc, board: string, at: TextAt, value: Written | unde
   else text.insert(text.length, value.append);
 }
 
-/** The link between devices a command asks for, once the boards allow it as the app offers it. */
-function linkOf(ydoc: Y.Doc, doc: Doc, command: Extract<Command, { type: 'linkDevice' | 'unlinkDevice' | 'runOn' | 'deleteSharedDevice' }>): DeviceLink {
+function allowedLink(ydoc: Y.Doc, doc: Doc, command: Extract<Command, { type: 'linkDevice' | 'unlinkDevice' | 'runOn' | 'deleteSharedDevice' }>): DeviceLink {
   const device = deviceOn(doc, command.device);
   const software = (d: Doc): boolean => d.kind === 'software';
   const boardOf = (there: DeviceAt, at: string): Doc => {
@@ -277,7 +273,7 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
       return change({ nodes: doc.nodes.map((n) => (n === device ? without : n)), edges: doc.edges.filter((e) => !on(e.from) && !on(e.to)) });
     }
     case 'addLine': {
-      const signal = checkedSignal(doc, command.line, command.line.signal, 'command.line');
+      const signal = signalOfAllowedLine(doc, command.line, command.line.signal, 'command.line');
       const line: Edge = { label: '', note: '', length: null, arrow: signal === 'flow' ? 'end' : 'none', ...command.line, id: added, signal };
       return change({ edges: [...doc.edges, line] });
     }
@@ -287,7 +283,7 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
       const { label, note, ...set } = command.set;
       const rewired = 'from' in set || 'to' in set;
       const now: Edge = { ...line, ...(rewired ? { route: undefined } : {}), ...set };
-      if (rewired) checkedSignal(doc, now, now.signal, 'command.set');
+      if (rewired) signalOfAllowedLine(doc, now, now.signal, 'command.set');
       change({ edges: doc.edges.map((e) => (e === line ? now : e)) });
       writeText(ydoc, board, { id: line.id, field: 'label' }, label);
       return writeText(ydoc, board, { id: line.id, field: 'note' }, note);
@@ -301,7 +297,7 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
     case 'unlinkDevice':
     case 'runOn':
     case 'deleteSharedDevice': {
-      const link = linkOf(ydoc, doc, command);
+      const link = allowedLink(ydoc, doc, command);
       const there = linkedTo(link);
       return writeLink(ydoc, nodes, link, there && shareKey(ydoc, there));
     }

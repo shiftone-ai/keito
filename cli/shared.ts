@@ -63,8 +63,7 @@ function joinGiven(): SharedJoin | null {
   return join && URL.canParse(join.server) ? join : null;
 }
 
-/** What the server answers, or null when no answer of it can be read. */
-async function ask(address: string, token: string, body?: string): Promise<unknown> {
+async function answerOrNull(address: string, token: string, body?: string): Promise<unknown> {
   try {
     const response = await fetch(address, {
       method: body === undefined ? 'GET' : 'POST',
@@ -80,7 +79,7 @@ async function ask(address: string, token: string, body?: string): Promise<unkno
 }
 
 async function look({ server, project, token }: SharedJoin, contents: boolean, board?: string): Promise<number> {
-  const answer = readProjectAnswer(await ask(projectAddress(server, project), token));
+  const answer = readProjectAnswer(await answerOrNull(projectAddress(server, project), token));
   if (!answer) return failed('no-answer');
   if (!answer.ok) return failed(answer.reason, { at: answer.at });
   const boards = board ? answer.boards.filter((b) => b.id === board) : answer.boards;
@@ -96,7 +95,7 @@ async function edit({ server, project, token }: SharedJoin, op: string, text: st
   } catch {
     return failed('malformed', { op, at: 'command' });
   }
-  const answer = readCommandAnswer(await ask(commandAddress(server, project), token, JSON.stringify({ op, command })), op);
+  const answer = readCommandAnswer(await answerOrNull(commandAddress(server, project), token, JSON.stringify({ op, command })), op);
   if (!answer) return failed('no-answer', { op });
   if (!answer.ok) return failed(answer.reason, { op, at: answer.at });
   print(answer);

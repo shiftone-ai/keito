@@ -33,20 +33,17 @@ function answer(response: ServerResponse, status: number, body: CommandAnswer | 
 }
 const refuse = (response: ServerResponse, reason: CommandFailure, at?: string): void => answer(response, STATUS[reason], { ok: false, reason, ...(at ? { at } : {}) });
 
-/** One text for one command, whatever order its fields are sent in. */
-const contentOf = (command: unknown): string =>
+const withKeysSorted = (command: unknown): string =>
   JSON.stringify(command, (_, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
 
-/** A UUID that is the same each time for one op of a project. */
-function uuidOf(project: string, op: string): string {
+function repeatableUuid(project: string, op: string): string {
   const b = createHash('sha256').update(JSON.stringify([project, op])).digest().subarray(0, 16);
   b[6] = (b[6] & 0x0f) | 0x80;
   b[8] = (b[8] & 0x3f) | 0x80;
   return b.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
-/** The edit a command makes of a project, which is left as it is. */
-function editOf(document: Y.Doc, command: Command, uuid: string): Uint8Array {
+function editOnCopy(document: Y.Doc, command: Command, uuid: string): Uint8Array {
   const draft = new Y.Doc();
   try {
     let edit = Y.encodeStateAsUpdate(draft);
@@ -79,8 +76,7 @@ export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) 
     }
   }
 
-  /** Do `edit` on the project's open document, opened for it when no one has it open. */
-  async function onDocument<T>(project: string, edit: (document: Document) => T): Promise<T> {
+  async function onOpenDocument<T>(project: string, edit: (document: Document) => T): Promise<T> {
     for (;;) {
       const connection = await hocuspocus().openDirectConnection(project);
       const { document } = connection;
@@ -107,14 +103,14 @@ export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) 
     const op = sent?.op;
     if (typeof op !== 'string' || !OP.test(op)) return refuse(response, 'malformed', 'op');
     const command = readCommand(sent?.command);
-    const uuid = uuidOf(project, op);
-    const outcome = await onDocument(project, (document) => {
+    const uuid = repeatableUuid(project, op);
+    const outcome = await onOpenDocument(project, (document) => {
       let update: Uint8Array | null = null;
       const denial = (): Denial | null => {
         const access = accessOf(request, project, 'edit');
         return access.ok ? null : access.denial;
       };
-      const stored = store.command(project, op, contentOf(sent?.command), () => (update = editOf(document, command, uuid)), denial);
+      const stored = store.command(project, op, withKeysSorted(sent?.command), () => (update = editOnCopy(document, command, uuid)), denial);
       if (stored === 'stored' && update) Y.applyUpdate(document, update, { source: 'local' });
       return stored;
     });
