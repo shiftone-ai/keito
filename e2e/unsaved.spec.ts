@@ -64,3 +64,27 @@ test('such a move is offered until it is let go, which is asked about first', as
   await expect(banner(page)).toHaveCount(0);
   expect(await boxes()).toEqual(before);
 });
+
+test('text still being typed on a board is saved when the next board opens', async ({ context, request }) => {
+  const [left, next] = ['unsaved-left', 'unsaved-next'];
+  for (const id of [left, next])
+    await request.put(`/api/boards/${id}`, { headers: { 'If-Match': '*' }, data: { version: 1, id, meta: { title: id, project: 'unsaved-switch' }, nodes: [box('n1', 0, '前')], edges: [] } });
+  const page = await openBoard(context, left);
+  await page.waitForLoadState('networkidle');
+  let finishRead = () => {};
+  const read = new Promise<void>((resolve) => { finishRead = resolve; });
+  await page.route(`**/api/boards/${next}`, async (route) => {
+    await read;
+    await route.continue();
+  });
+  const asked = page.waitForRequest(`**/api/boards/${next}`);
+  await page.locator('.board-tab', { hasText: next }).click();
+  await asked;
+  await page.locator('#canvas').getByText('前').dblclick({ force: true });
+  await page.keyboard.type('入力の途中');
+  await expect(page.locator('.text-editor')).toHaveText('入力の途中');
+  finishRead();
+
+  await expect(page.locator('.board-tab.on')).toContainText(next);
+  await expect.poll(async () => (await (await request.get(`/api/boards/${left}`)).json()).nodes[0].text).toBe('入力の途中');
+});

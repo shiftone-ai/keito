@@ -95,6 +95,29 @@ describe('the board still loading, asked for again (⌘N held down, or its tab c
     await wait(60);
     expect(now()).toBe('b');
   });
+
+  it('lets its load go on when a device on it is asked for, and shows the device last asked for', async () => {
+    const { state, click, wait, now } = await start('a', 'b');
+    click('b');
+    await wait(50);
+    state().openAt('b', 'another');
+    await wait(40);
+    state().openAt('b', 'n1');
+    await wait(20);
+    expect(now()).toBe('b');
+    expect(state().selection).toEqual(['n1']);
+  });
+});
+
+describe('a device on the board on screen asked for while another board loads', () => {
+  it('cancels the load', async () => {
+    const { state, click, wait, shown } = await start('a', 'b');
+    click('b');
+    await wait(50);
+    state().openAt('a', 'n1');
+    expect(await shown()).toBe('a');
+    expect(state().selection).toEqual(['n1']);
+  });
 });
 
 describe('edits made while another board is loading', () => {

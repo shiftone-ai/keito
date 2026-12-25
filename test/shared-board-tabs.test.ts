@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openSqliteStore } from '../server/collab/sqliteStore';
 import type { ProjectSeed } from '../src/collab/model';
+import type { State } from '../src/model/store';
 import { type RunningServer, seedData, startServer, until } from './collab';
 import { blank } from './helpers';
 import { stubPage, versionedDisk } from './page';
@@ -46,7 +47,7 @@ async function editor() {
     s().mutate((d) => ({ ...d, nodes: d.nodes.map((n) => (n.id === seed.shape.id ? { ...n, x, y } : n)) }), false);
     s().commitOperation();
   };
-  return { session, s, tabs, manage, shape, drag };
+  return { session, disk, s, tabs, manage, shape, drag };
 }
 
 /** Kill the server outright, start it again over the same data, and open the project in a new editor. */
@@ -153,6 +154,28 @@ describe("a shared project's boards on screen", () => {
 
     const again = await editor();
     expect(again.s().doc.id).toBe(seed.board.id);
+  });
+
+  it.each([
+    ['opened', (s: State, board: string) => s.openBoard(board)],
+    ['asked for by one of its devices', (s: State, board: string) => s.openAt(board, seed.shape.id)],
+  ])('stays on a tab %s while a board of this machine loads', async (_how, open) => {
+    const a = await editor();
+    a.manage().add('音響', 'software');
+    let finishRead = () => {};
+    const read = new Promise<void>((resolve) => { finishRead = resolve; });
+    const load = a.disk.backend.load;
+    const reading = vi.spyOn(a.disk.backend, 'load').mockImplementation(async (id) => {
+      await read;
+      return load(id);
+    });
+    a.s().openBoard('local');
+    await until(() => reading.mock.calls.length > 0, 5_000, 'the load to begin');
+    open(a.s(), seed.board.id);
+    finishRead();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(a.s().doc.id).toBe(seed.board.id);
+    expect(a.s().collab).not.toBeNull();
   });
 
   it('leaves for the board of this machine and says so when the project is deleted while open', async () => {

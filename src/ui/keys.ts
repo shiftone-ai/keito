@@ -24,6 +24,14 @@ export const overBoard = (): boolean => !!document.querySelector('.modal-bg, .pr
 export const isField = (t: EventTarget | null): t is HTMLElement =>
   t instanceof HTMLElement && !isCatcher(t) && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
+/** Leave the text field typed into, if any, which commits its edit; whether there was one. */
+export function leaveField(): boolean {
+  const field = document.activeElement;
+  if (!isField(field)) return false;
+  field.blur();
+  return true;
+}
+
 /**
  * Whether a key press belongs to the IME: still composing, or the Enter that confirms a
  * conversion. WebKit (Safari, and the macOS app's webview) ends the composition before that Enter
