@@ -99,6 +99,9 @@ const inDesktopApp = (): boolean => typeof window !== 'undefined' && '__TAURI_IN
  */
 export const sharedTakes = (what: EditKind): boolean => what !== 'rewriting' && !NOT_YET.has(what) && !(what === 'images' && inDesktopApp());
 
+/** Whether the history of a shared project's boards can be read here: not in the desktop app yet, as pictures (see sharedTakes). */
+export const reachesHistory = (): boolean => !inDesktopApp();
+
 /** What a shared project with no board takes: looking round, nothing to draw on. */
 export const emptyTakes = (what: EditKind): boolean => what === 'select' || what === 'pan';
 

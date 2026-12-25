@@ -1,12 +1,14 @@
 import { type Connection, type Hocuspocus, Server } from '@hocuspocus/server';
 import { messageYjsSyncStep1 } from 'y-protocols/sync';
 import * as Y from 'yjs';
-import { type Answer, type LetGo, type Role, readCommit, readCredential, writeAccess, writeAnswer, writeArrival, writeLetGo } from '../../src/collab/protocol';
+import { type Answer, type LetGo, type Role, readCommit, readCredential, writeAccess, writeAnswer, writeArrival, writeLetGo, writeRevised } from '../../src/collab/protocol';
 import { type Denial, authenticate, authorize } from './access';
 import { commandRoutes } from './commandRoutes';
 import { pictureRoutes } from './pictureRoutes';
 import type { PictureStore } from './pictureStore';
 import { pictureSweep } from './pictureSweep';
+import { revisionKeeper } from './revisionKeeper';
+import { revisionRoutes } from './revisionRoutes';
 import type { CollabStore } from './store';
 
 /**
@@ -64,13 +66,17 @@ function watchAccess(hocuspocus: Hocuspocus, store: CollabStore): () => void {
  * watchAccess). The command line reads projects and edits them by commands over HTTP on the same port
  * (see commandRoutes.ts). The projects' pictures are sent and fetched there too (see
  * pictureRoutes.ts), kept in `pictures`; the clients of a project are told of each new one. A picture
- * no board has used for `keepUnusedMs` is taken off (see pictureSweep.ts).
+ * no board has used for `keepUnusedMs` is taken off (see pictureSweep.ts). The server takes the
+ * boards' history itself, once a board's editing has paused for `settleMs` (see revisionKeeper.ts),
+ * and gives it over HTTP (see revisionRoutes.ts); the clients of a project are told of each change of it.
  */
-export function collabServer(store: CollabStore, options: { port: number; address?: string; pictures: PictureStore; keepUnusedMs: number }): Server {
+export function collabServer(store: CollabStore, options: { port: number; address?: string; pictures: PictureStore; keepUnusedMs: number; settleMs?: number }): Server {
   let unwatch = (): void => {};
   let unsweep = (): void => {};
   const sweep = pictureSweep(store, options.pictures, options.keepUnusedMs);
   const answerPictures = pictureRoutes(store, options.pictures, (project, name) => server.hocuspocus.documents.get(project)?.broadcastStateless(writeArrival(name)));
+  const keeper = revisionKeeper(store, (project, board) => server.hocuspocus.documents.get(project)?.broadcastStateless(writeRevised(board)), options.settleMs);
+  const answerRevisions = revisionRoutes(store, keeper);
   const answerCommands = commandRoutes(store, () => server.hocuspocus);
   const server: Server = new Server({
     port: options.port,
@@ -104,6 +110,10 @@ export function collabServer(store: CollabStore, options: { port: number; addres
       const state = store.load(documentName);
       if (!state) throw refusal(documentName, 'not-initialized');
       return state;
+    },
+
+    async afterLoadDocument({ documentName, document }) {
+      keeper.follow(documentName, document);
     },
 
     async onStateless({ connection, document, documentName, payload }) {
@@ -151,12 +161,13 @@ export function collabServer(store: CollabStore, options: { port: number; addres
 
     async onRequest({ request, response }) {
       // Rejected with nothing once answered: Hocuspocus answers every request it is handed back with a welcome.
-      if ((await answerPictures(request, response)) || (await answerCommands(request, response))) throw null;
+      if ((await answerPictures(request, response)) || (await answerRevisions(request, response)) || (await answerCommands(request, response))) throw null;
     },
 
     async onDestroy() {
       unwatch();
       unsweep();
+      keeper.stop();
     },
   });
   return server;

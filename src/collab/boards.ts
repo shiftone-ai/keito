@@ -56,6 +56,9 @@ function listBoards(ydoc: Y.Doc, deleted: boolean): SharedBoardInfo[] {
   return out.sort((a, b) => a.title.localeCompare(b.title, 'ja') || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+/** The project's boards by id, deleted ones included, as Yjs holds them. */
+export const boardEntries = (ydoc: Y.Doc): Y.Map<unknown> => ydoc.getMap<unknown>(BOARDS);
+
 /** The project's boards, the deleted ones left out. */
 export const boardList = (ydoc: Y.Doc): SharedBoardInfo[] => listBoards(ydoc, false);
 

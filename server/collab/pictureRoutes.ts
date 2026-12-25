@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MAX_PICTURE_BYTES, hashOf, pictureOfPath, typeOf } from '../../src/collab/pictureRef';
 import { type Denial, type Need, authenticate, authorize } from './access';
-import { bodyOf, secretOf } from './request';
+import { CORS, answerPreflight, bodyOf, secretOf } from './request';
 import type { NoRoom, PictureStore } from './pictureStore';
 import type { CollabStore } from './store';
 
@@ -11,9 +11,6 @@ const PROJECT = /^[A-Za-z0-9_-]{1,80}$/;
 
 /** Why a request is answered with an error, as its JSON body says. */
 type Failure = 'malformed' | 'mismatch' | 'too-large' | NoRoom | 'missing' | 'method' | 'failed';
-
-// Any page may ask: an invite's secret, not the page's origin, is what lets a request in.
-const CORS = { 'Access-Control-Allow-Origin': '*' };
 
 function answer(response: ServerResponse, status: number, reason?: Failure | Denial): void {
   response.writeHead(status, { ...CORS, ...(reason ? { 'Content-Type': 'application/json' } : {}) });
@@ -82,8 +79,7 @@ export function pictureRoutes(store: CollabStore, pictures: PictureStore, arrive
     const { project, name } = picture;
     try {
       if (request.method === 'OPTIONS') {
-        response.writeHead(204, { ...CORS, 'Access-Control-Allow-Methods': 'GET, PUT', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Max-Age': '600' });
-        response.end();
+        answerPreflight(response, 'GET, PUT');
         return true;
       }
       if (request.method !== 'GET' && request.method !== 'PUT') {

@@ -6,6 +6,9 @@ export const VIEW_ONLY = '閲覧のみの招待では編集できません';
 /** Said when an edit is asked of a shared project whose server turned this page's edits away, and shown beside its board. */
 export const TURNED_AWAY = 'この共有案件は編集できません（上の帯で、共同編集先に送れない変更をどうするか選んでください）';
 
+/** Said when an edit is asked of an old state from a shared board's history. */
+const OLD_STATE = '履歴の版を表示中は編集できません。編集するには、上の帯で「現在の図に戻る」を選んでください。';
+
 /**
  * Whether the project on screen is a shared one only looked at: joined with a viewer's invite, or
  * one whose server turned this page's edits away. Its boards are neither added, renamed nor brought
@@ -22,4 +25,4 @@ export const projectLookingOnly = (s: Pick<State, 'collab'>): boolean => s.colla
 export const lookingOnly = (s: Pick<State, 'viewing' | 'collab'>): boolean => !!s.viewing || projectLookingOnly(s);
 
 /** Said when an edit is asked of a shared board only to be looked at (see lookingOnly), by why it is. */
-export const lookingNote = (s: Pick<State, 'collab'>): string => (s.collab?.link === 'refused' ? TURNED_AWAY : VIEW_ONLY);
+export const lookingNote = (s: Pick<State, 'viewing' | 'collab'>): string => (s.collab?.link === 'refused' ? TURNED_AWAY : s.viewing && !projectLookingOnly(s) ? OLD_STATE : VIEW_ONLY);

@@ -9,6 +9,8 @@ import type { DeviceNode, Doc, Edge, Node, Revision } from './types';
  * and stay for good. Shared by the app and the command line.
  */
 
+/** A board's state goes into its history once editing has paused this long. */
+export const SETTLE_MS = 2 * 60 * 1000;
 /** Unnamed states kept as they are; older ones are thinned to one a day. */
 const RECENT_KEPT = 20;
 const DAILY_DAYS = 30;

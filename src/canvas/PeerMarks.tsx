@@ -41,13 +41,16 @@ function Tag({ at, peer, k, pencil }: { at: Pt; peer: Peer; k: number; pencil?: 
   );
 }
 
+/** Whose marks an old state from the history shows: they are on the board as it is now. */
+const NOBODY: Peer[] = [];
+
 /**
  * The marks of the others on the board on screen: what each has selected or is editing, outlined in
  * their colour and named (with a pencil on what they edit), where what they drag is as it goes, and their
  * pointer with their name. Marks of what is not on the board (taken off meanwhile) are not drawn.
  */
 export function PeerMarks({ doc, routes, k }: { doc: Doc; routes: Map<string, Pt[]>; k: number }) {
-  const peers = useStore((s) => s.peers);
+  const peers = useStore((s) => (s.viewing ? NOBODY : s.peers));
   const here = peers.filter((p) => p.board === doc.id);
   if (!here.length) return null;
   const nodes = new Map(doc.nodes.map((n) => [n.id, n]));

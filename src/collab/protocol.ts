@@ -18,7 +18,8 @@
  * answers the client's first sync: a viewer's commits are refused (`read-only`).
  *
  * The server tells the clients of a project of each picture it newly keeps for it (`picture`, see
- * pictureRef.ts): one waiting for it fetches it then.
+ * pictureRef.ts): one waiting for it fetches it then. It tells them of each change of a board's
+ * history too (`revised`, see revisionProtocol.ts).
  */
 export interface Commit {
   type: 'commit';
@@ -135,4 +136,12 @@ export const writeArrival = (name: string): string => JSON.stringify({ type: 'pi
 export function readArrival(text: string): string | null {
   const v = parse(text);
   return v?.type === 'picture' && typeof v.name === 'string' ? v.name : null;
+}
+
+export const writeRevised = (board: string): string => JSON.stringify({ type: 'revised', board });
+
+/** The board whose history a message from the server says has changed, or null for any other message. */
+export function readRevised(text: string): string | null {
+  const v = parse(text);
+  return v?.type === 'revised' && typeof v.board === 'string' ? v.board : null;
 }

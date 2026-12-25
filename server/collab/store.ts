@@ -1,10 +1,11 @@
 import type { ProjectSeed } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
-import type { Doc } from '../../src/model/types';
+import type { Doc, Revision } from '../../src/model/types';
 
 /**
  * What the collaboration server keeps of the shared projects: their edits, their invites, and which of
- * their pictures no board uses (the pictures' bytes are kept apart, see PictureEngine). A project
+ * their pictures no board uses (the pictures' bytes are kept apart, see PictureEngine), and the history
+ * of their boards. A project
  * exists only once it has been initialized (`initProject`): an empty or unknown document is never
  * taken for a new one. A deleted project keeps its state until it is restored. A grant is an invite to
  * one project, with its role: it keeps only the hash of its secret, and stays once revoked. Each call
@@ -82,6 +83,21 @@ export interface CollabStore {
 
   /** Take the mark off pictures of a project. */
   unmarkUnusedPictures(project: string, names: readonly string[]): void;
+
+  /** The states in a board's history (see revisionKeeper.ts), oldest first, without their drawings. */
+  revisions(project: string, board: string): Revision[];
+
+  /** The drawing of one state in a board's history; null for none of that id there. */
+  revision(project: string, board: string, id: string): Doc | null;
+
+  /** Put a state in a board's history and take off those of it in `drop`, in one. `refusal` and 'deleted' as for `commit`. */
+  addRevision<R extends string>(project: string, board: string, state: { entry: Revision; drawing: Doc; drop: readonly string[] }, refusal?: () => R | null): 'stored' | 'deleted' | R;
+
+  /** Give a state in the history of a board of the project a name. `refusal` and 'deleted' as for `commit`. */
+  nameRevision<R extends string>(project: string, id: string, name: string, refusal?: () => R | null): 'stored' | 'deleted' | R;
+
+  /** The names of the pictures the history of a project's boards refers to. */
+  revisionPictures(project: string): Set<string>;
 
   /** Let go of what the store holds open: nothing is asked of it after. */
   close(): void;
