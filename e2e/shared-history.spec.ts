@@ -106,3 +106,28 @@ test('an editor restores a state after seeing what it changes, asked again when 
   await expect(shapes(editor)).toHaveCount(3);
   await expect(shapes(other)).toHaveCount(3);
 });
+
+test('a picture only the history still had is shown again once its state is restored, in a browser that never had it too', async ({ browser }) => {
+  const editor = await open(browser);
+  const picture = (page: Page) => page.locator('#canvas image[href^="blob:"]');
+  const chooser = editor.waitForEvent('filechooser');
+  await editor.locator('.toolbar button[aria-label="画像・SVG を埋め込む"]').click();
+  await (await chooser).setFiles({ name: '配置図.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#2563eb"/></svg>') });
+  await expect(picture(editor)).toHaveCount(1);
+  await expect(editor.locator('.save-state')).toHaveText('共同編集先に保存済み');
+  await editor.keyboard.press('Escape');
+  await editor.locator('.revisions h4 button', { hasText: '名前を付けて残す' }).click();
+  await editor.locator('.rev-form input').fill('提出');
+  await editor.locator('.rev-form input').press('Enter');
+  await expect(editor.locator('.rev.named', { hasText: '提出' })).toHaveCount(1);
+  await picture(editor).click();
+  await editor.keyboard.press('Delete');
+  await expect(picture(editor)).toHaveCount(0);
+
+  await editor.locator('.rev.named', { hasText: '提出' }).getByRole('button', { name: '開く' }).click();
+  await editor.locator('.rev-banner button', { hasText: 'この時点に戻す' }).click();
+  await editor.locator('.modal.compare').getByRole('button', { name: 'この内容に戻す' }).click();
+  await expect(editor.locator('.rev-banner')).toHaveCount(0);
+  await expect(picture(editor)).toHaveCount(1);
+  await expect(picture(await open(browser))).toHaveCount(1);
+});
