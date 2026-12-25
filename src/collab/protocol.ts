@@ -116,6 +116,19 @@ export function readCredential(text: string): Credential | null {
   return typeof v?.token === 'string' && typeof v.schema === 'number' ? { token: v.token, schema: v.schema } : null;
 }
 
+const HTTP_SCHEMES: Record<string, string> = { 'ws:': 'http:', 'wss:': 'https:', 'http:': 'http:', 'https:': 'https:' };
+
+/** An address of the collaboration server over HTTP, on the port it takes connections on (ws:// as http://, wss:// as https://). Throws for a server of any other scheme. */
+export function httpAddress(server: string, ...path: string[]): string {
+  const url = new URL(server);
+  if (!Object.hasOwn(HTTP_SCHEMES, url.protocol)) throw new TypeError(`Not a collaboration server's scheme: ${url.protocol}`);
+  url.protocol = HTTP_SCHEMES[url.protocol];
+  url.pathname = [url.pathname.replace(/\/$/, ''), ...path.map(encodeURIComponent)].join('/');
+  url.search = '';
+  url.hash = '';
+  return url.href;
+}
+
 export const writeArrival = (name: string): string => JSON.stringify({ type: 'picture', name });
 
 /** The name of the picture a message from the server says it now keeps, or null for any other message. */

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { MAX_PICTURE_BYTES, hashOf, pictureOfPath, typeOf } from '../../src/collab/pictureRef';
 import { type Denial, type Need, authenticate, authorize } from './access';
+import { bodyOf, secretOf } from './request';
 import type { NoRoom, PictureStore } from './pictureStore';
 import type { CollabStore } from './store';
 
@@ -17,21 +18,6 @@ const CORS = { 'Access-Control-Allow-Origin': '*' };
 function answer(response: ServerResponse, status: number, reason?: Failure | Denial): void {
   response.writeHead(status, { ...CORS, ...(reason ? { 'Content-Type': 'application/json' } : {}) });
   response.end(reason ? JSON.stringify({ reason }) : undefined);
-}
-
-/** The secret of `Authorization: Bearer <secret>`, or '' for none. */
-const secretOf = (request: IncomingMessage): string => /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1] ?? '';
-
-/** The body of a request, or null once it is larger than `limit`. */
-async function bodyOf(request: IncomingMessage, limit: number): Promise<Uint8Array | null> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of request as AsyncIterable<Buffer>) {
-    size += chunk.length;
-    if (size > limit) return null;
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
 }
 
 /**

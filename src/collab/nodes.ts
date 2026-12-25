@@ -53,6 +53,9 @@ const CHECKS = {
   captionAt: oneOf(['top', 'bottom']),
 } satisfies Record<Exclude<Attribute, 'hidden'>, Check>;
 
+/** Whether a node can hold `v` under `key`. */
+export const isNodeValue = (key: Exclude<Attribute, 'hidden'>, v: unknown): boolean => CHECKS[key](v);
+
 /** What a node of each kind cannot be shown without: one lacking it is left out. */
 const REQUIRED: Partial<Record<SharedType, readonly Attribute[]>> = {
   image: ['src'],

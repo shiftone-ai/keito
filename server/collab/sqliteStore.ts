@@ -187,6 +187,20 @@ export function openSqliteStore(file: string): CollabStore {
       });
     },
 
+    command<R extends string>(project: string, op: string, command: string, make: () => Uint8Array, refusal: () => R | null): 'stored' | 'known' | 'mismatch' | 'deleted' | R {
+      return inTransaction(() => {
+        const refused = refusal();
+        if (refused) return refused;
+        if (isDeleted(project)) return 'deleted';
+        const asked = digest(`command\n${command}`);
+        const kept = sql.op.get(project, op);
+        if (kept) return kept.digest === asked ? 'known' : 'mismatch';
+        sql.addEdit.run(project, make());
+        sql.addOp.run(project, op, now(), asked);
+        return 'stored';
+      });
+    },
+
     compact(project: string, state: Uint8Array): void {
       inTransaction(() => {
         sql.setState.run(state, project);

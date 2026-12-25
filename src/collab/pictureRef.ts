@@ -11,6 +11,8 @@
  * server keeps the bytes per project and gives them only to an invite to that project.
  */
 
+import { httpAddress } from './protocol';
+
 const SHARED_PICTURE = 'shared:';
 
 /** The kinds of picture a shared project keeps, by the extension of their names, as each is served. */
@@ -40,15 +42,8 @@ export function sharedName(src: string): string | null {
 
 export const isSharedSrc = (v: unknown): v is string => typeof v === 'string' && sharedName(v) !== null;
 
-/** Where a picture of a project is sent and fetched over HTTP: on the collaboration server's own address (ws:// as http://, wss:// as https://). */
-export function pictureAddress(server: string, project: string, name: string): string {
-  const url = new URL(server);
-  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
-  url.pathname = `${url.pathname.replace(/\/$/, '')}/pictures/${encodeURIComponent(project)}/${encodeURIComponent(name)}`;
-  url.search = '';
-  url.hash = '';
-  return url.href;
-}
+/** Where a picture of a project is sent and fetched over HTTP. */
+export const pictureAddress = (server: string, project: string, name: string): string => httpAddress(server, 'pictures', project, name);
 
 /** The project and name a request for a picture asks for (see pictureAddress); null for a path that is no picture's. */
 export function pictureOfPath(path: string): { project: string; name: string } | null {

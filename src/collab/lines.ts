@@ -42,13 +42,16 @@ const CHECKS = {
   tag: isBoolean,
 } satisfies Record<LineAttribute, Check>;
 
+/** Whether a line can hold `v` under `key`. */
+export const isLineValue = (key: LineAttribute, v: unknown): boolean => CHECKS[key](v);
+
 /** What every line holds (see makeEdge): one without them is not whole. */
 const REQUIRED: readonly LineAttribute[] = ['signal', 'length', 'arrow'];
 
 const SIDES = oneOf(['left', 'right', 'top', 'bottom']);
 
 /** An end of a line holding only what an end holds; null for what is not one. */
-function endOf(v: unknown): EdgeEnd | null {
+export function endOf(v: unknown): EdgeEnd | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (!isString(o.node)) return null;
