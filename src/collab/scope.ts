@@ -1,4 +1,3 @@
-import type { BoardKind } from '../model/kinds';
 import type { Tool } from '../model/store';
 import type { Node } from '../model/types';
 import { isSharedSrc } from './pictureRef';
@@ -10,8 +9,8 @@ import { isSharedSrc } from './pictureRef';
  * as an edit (see editBetween). Kept apart from Yjs so that the app's first load does not carry it.
  */
 
-/** The kinds of node a shared board holds: sequence diagrams are not shared yet. */
-const SHARED_TYPES = ['shape', 'sticky', 'text', 'frame', 'device', 'junction', 'legend', 'image'] as const;
+/** The kinds of node a shared board holds. */
+const SHARED_TYPES = ['shape', 'sticky', 'text', 'frame', 'device', 'junction', 'legend', 'image', 'sequence'] as const;
 export type SharedType = (typeof SHARED_TYPES)[number];
 
 export const isShared = (type: unknown): type is SharedType => SHARED_TYPES.includes(type as SharedType);
@@ -29,6 +28,7 @@ export const ATTRIBUTES = {
   junction: [],
   legend: ['devices', 'hidden'],
   image: ['src', 'under', 'opacity', 'captionAt', 'fontSize'],
+  sequence: ['fontSize'],
 } as const satisfies Record<SharedType, readonly string[]>;
 export type Attribute = (typeof ATTRIBUTES)[SharedType][number];
 
@@ -82,12 +82,13 @@ export const LINE_TEXTS = ['label', 'note'] as const;
  * inspector's fields type into the text and a cell changes a part of it instead), making copies (duplicating, pasting), the order
  * things are drawn or listed in (nodes, a device's ports), the board's settings, pictures, a device
  * being one with devices on other boards (or software running on one), tidying the board up,
- * comments, and taking the board off.
+ * comments, comments pinned to an item of a sequence diagram (see StickyNode.on), and taking the
+ * board off.
  */
-export type EditKind = Tool | 'typing' | 'rewriting' | 'copying' | 'restack' | 'settings' | 'images' | 'links' | 'tidy' | 'comments' | 'removing';
+export type EditKind = Tool | 'typing' | 'rewriting' | 'copying' | 'restack' | 'settings' | 'images' | 'links' | 'tidy' | 'comments' | 'pins' | 'removing';
 
 /** What a shared board does not take yet. */
-const NOT_YET: ReadonlySet<EditKind> = new Set<EditKind>(['sequence', 'settings', 'tidy']);
+const NOT_YET: ReadonlySet<EditKind> = new Set<EditKind>(['settings', 'tidy', 'pins']);
 
 /** Whether the app runs in the desktop app, as main.tsx tells. */
 const inDesktopApp = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -105,10 +106,7 @@ export const reachesHistory = (): boolean => !inDesktopApp();
 /** What a shared project with no board takes: looking round, nothing to draw on. */
 export const emptyTakes = (what: EditKind): boolean => what === 'select' || what === 'pan';
 
-/** The kinds of board a shared project is given: a sequence board's diagram is not shared yet. */
-export const SHARED_KINDS: readonly BoardKind[] = ['system', 'software', 'free'];
-
 /** The above as the screen says it, and what it says when a shared board turns an edit away. */
 export const NOT_TAKEN = '共有中のボードでは、まだこの編集はできません';
-export const SHARED_SO_FAR = '図形・テキスト・機材・画像を置く・動かす・色などを変える・消す・複製する・貼り付ける操作と、ボードの上・インスペクタ・表での文字の入力、線・ポートの追加・つなぎ替え・削除、重なり順とポート・表の並び順、ほかのボードとの機材の共有と動作ホスト';
+export const SHARED_SO_FAR = '図形・テキスト・機材・画像・シーケンス図を置く・動かす・色などを変える・消す・複製する・貼り付ける操作と、ボードの上・インスペクタ・表での文字の入力、線・ポートの追加・つなぎ替え・削除、重なり順とポート・表の並び順、ほかのボードとの機材の共有と動作ホスト';
 export const NOT_SHARED_YET = 'ボードの設定';

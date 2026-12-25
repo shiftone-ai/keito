@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import type { SharedBoardInfo } from '../collab/boards';
 import { projectLookingOnly } from '../collab/role';
-import { SHARED_KINDS } from '../collab/scope';
-import { type BoardKind, KINDS, tabOrder } from '../model/kinds';
+import { type BoardKind, KINDS, KIND_ORDER, tabOrder } from '../model/kinds';
 import { type CollabState, useStore } from '../model/store';
 import { composing } from './keys';
 
@@ -61,7 +60,7 @@ export function SharedProjectBoards({ collab, withForm, close }: { collab: Colla
   const current = useStore((s) => s.doc.id);
   const project = useStore((s) => s.doc.meta.project ?? '');
   const looking = useStore(projectLookingOnly);
-  const [formOpen, setForm] = useState<{ kind: BoardKind; title: string } | null>(withForm ? { kind: SHARED_KINDS[0], title: '' } : null);
+  const [formOpen, setForm] = useState<{ kind: BoardKind; title: string } | null>(withForm ? { kind: KIND_ORDER[0], title: '' } : null);
   /** The board being renamed, or '' for the project. */
   const [renamingNow, setRenaming] = useState<string | null>(null);
   // Not the states as they are: a form or a name left open when the server turns the page away would stay, to be refused once kept.
@@ -94,7 +93,7 @@ export function SharedProjectBoards({ collab, withForm, close }: { collab: Colla
         )}
         <span className="grow" />
         {!form && !looking && (
-          <button className="primary" onClick={() => setForm({ kind: SHARED_KINDS[0], title: '' })}>
+          <button className="primary" onClick={() => setForm({ kind: KIND_ORDER[0], title: '' })}>
             ＋ 新しいボード
           </button>
         )}
@@ -102,7 +101,7 @@ export function SharedProjectBoards({ collab, withForm, close }: { collab: Colla
       {form && (
         <div className="new-board">
           <div className="kinds">
-            {SHARED_KINDS.map((k) => (
+            {KIND_ORDER.map((k) => (
               <button key={k} className={`kind-card${form.kind === k ? ' on' : ''}`} aria-pressed={form.kind === k} onClick={() => setForm({ ...form, kind: k })}>
                 <b className={`kind-badge ${k}`}>{KINDS[k].label}</b>
                 <small>{KINDS[k].hint}</small>

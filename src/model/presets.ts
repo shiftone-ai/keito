@@ -1,4 +1,6 @@
 import { freshId, portIds } from './ids';
+import type { BoardKind } from './kinds';
+import { SEQUENCE_SAMPLE } from './sequence';
 import { currentSignal, signalOf } from './signals';
 import type { ColorKey, DeviceNode, Doc, Edge, EdgeEnd, Node, Port, ShapeKind } from './types';
 
@@ -295,6 +297,9 @@ export function makeNode(kind: CreateKind, cx: number, cy: number, taken: Set<st
   if (kind === 'sequence') return { ...base, x: cx, y: cy, id: freshId(taken, 'seq'), type: 'sequence' };
   return { ...base, id: freshId(taken, 'n'), type: 'shape', shape: kind, color: color ?? 'white' };
 }
+
+/** What a new board of a kind holds: a sequence board a diagram to write over, so that it is never a blank page. */
+export const startingNodes = (kind: BoardKind): Node[] => (kind === 'sequence' ? [makeNode('sequence', 0, 0, new Set(), SEQUENCE_SAMPLE)] : []);
 
 /** Picture node centred on (cx, cy), scaled down to a comfortable size on the board. */
 export function makeImage(taken: Set<string>, img: { src: string; w: number; h: number; name: string }, cx: number, cy: number): Node {
