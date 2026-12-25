@@ -120,6 +120,14 @@ export interface OperationEvent extends EditOperation {
   phase: 'begin' | 'commit' | 'cancel';
 }
 
+/** Text typed on the board that its fields hold until they are left. */
+export interface BoardTyping {
+  /** Resolves once the IME's conversion under way has ended; null when there is none. */
+  converting(): Promise<void> | null;
+  /** Write the text typed so far to the board, its field left. */
+  commit(): void;
+}
+
 export interface State {
   /** The open board as it is now, also while an older state of it is on screen (what the screen shows: shownDoc). */
   doc: Doc;
@@ -303,11 +311,11 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     operations.add(listener);
     return () => { operations.delete(listener); };
   }
-  const commitTyping = new Set<() => void>();
-  /** Hear that a loaded board is about to take the place of the one on screen: a field that holds typed text until it is left writes it to the board now. */
-  function onCommitTyping(listener: () => void): () => void {
-    commitTyping.add(listener);
-    return () => { commitTyping.delete(listener); };
+  let boardTyping: BoardTyping | null = null;
+  /** Tell the session of the text typed on the board outside it, for a switch to another board to keep; returns how to stop. */
+  function attachTyping(typing: BoardTyping): () => void {
+    boardTyping = typing;
+    return () => { if (boardTyping === typing) boardTyping = null; };
   }
   function checkpoint(context: Partial<EditOperation> = {}): void {
     const s = useStore.getState();
@@ -1242,14 +1250,13 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (superseded()) return 'superseded';
         if (!doc) return 'unreadable';
         // Not for a board of a shared project: it changes as others edit it, which would start the load over and over.
-        const changedWhileLoading = () => target.local && useStore.getState().doc !== beforeLoad;
-        if (changedWhileLoading()) continue;
-        if (target.local) commitTyping.forEach((commit) => commit());
+        const changedWhileLoading = target.local && useStore.getState().doc !== beforeLoad;
+        if (changedWhileLoading) continue;
+        const converted = target.local && boardTyping?.converting();
+        if (converted) await converted;
         if (superseded()) return 'superseded';
-        if (changedWhileLoading()) {
-          set({ selection: [] });
-          continue;
-        }
+        const committed = target.local && commitTyping();
+        if (converted || committed) continue;
         target.edits.keepSteps(useStore.getState());
         show(doc);
         if (request.node) showAt(request.node);
@@ -1258,6 +1265,15 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     } finally {
       if (loading === request) loading = undefined;
     }
+  }
+
+  /** Write the text still being typed to the board; whether that changed it. The keys typed on after it are then for no shape. */
+  function commitTyping(): boolean {
+    const before = useStore.getState().doc;
+    boardTyping?.commit();
+    if (useStore.getState().doc === before) return false;
+    set({ selection: [] });
+    return true;
   }
 
   /** A board that could not be read (deleted elsewhere, or its file broken): the list follows, and the user is told. */
@@ -2018,12 +2034,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, onCommitTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, onCommitTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;

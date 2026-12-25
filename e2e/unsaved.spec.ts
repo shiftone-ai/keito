@@ -65,26 +65,68 @@ test('such a move is offered until it is let go, which is asked about first', as
   expect(await boxes()).toEqual(before);
 });
 
-test('text still being typed on a board is saved when the next board opens', async ({ context, request }) => {
-  const [left, next] = ['unsaved-left', 'unsaved-next'];
+/** The board `left` on screen with the read of the one its tab was clicked for held up; `finishRead` lets it end, and resolves once it has. */
+async function whileNextLoads(context: BrowserContext, request: APIRequestContext, left: string, next: string) {
   for (const id of [left, next])
-    await request.put(`/api/boards/${id}`, { headers: { 'If-Match': '*' }, data: { version: 1, id, meta: { title: id, project: 'unsaved-switch' }, nodes: [box('n1', 0, '前')], edges: [] } });
+    await request.put(`/api/boards/${id}`, { headers: { 'If-Match': '*' }, data: { version: 1, id, meta: { title: id, project: left }, nodes: [box('n1', 0, '前')], edges: [] } });
   const page = await openBoard(context, left);
   await page.waitForLoadState('networkidle');
-  let finishRead = () => {};
-  const read = new Promise<void>((resolve) => { finishRead = resolve; });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`**/api/boards/${next}`, async (route) => {
-    await read;
+    await held;
     await route.continue();
   });
   const asked = page.waitForRequest(`**/api/boards/${next}`);
   await page.locator('.board-tab', { hasText: next }).click();
   await asked;
+  return {
+    page,
+    finishRead: async () => {
+      const read = page.waitForResponse(`**/api/boards/${next}`);
+      release();
+      await (await read).finished();
+    },
+    shown: page.locator('.board-tab.on'),
+    textLeft: async () => (await (await request.get(`/api/boards/${left}`)).json()).nodes[0].text,
+  };
+}
+
+test('text still being typed on a board is saved when the next board opens', async ({ context, request }) => {
+  const { page, finishRead, shown, textLeft } = await whileNextLoads(context, request, 'unsaved-typed', 'unsaved-typed-next');
   await page.locator('#canvas').getByText('前').dblclick({ force: true });
   await page.keyboard.type('入力の途中');
   await expect(page.locator('.text-editor')).toHaveText('入力の途中');
-  finishRead();
+  await finishRead();
 
-  await expect(page.locator('.board-tab.on')).toContainText(next);
-  await expect.poll(async () => (await (await request.get(`/api/boards/${left}`)).json()).nodes[0].text).toBe('入力の途中');
+  await expect(shown).toContainText('unsaved-typed-next');
+  await expect.poll(textLeft).toBe('入力の途中');
+});
+
+test('text the IME is still converting holds the next board back until it is converted, and is saved', async ({ context, request }) => {
+  const { page, finishRead, shown, textLeft } = await whileNextLoads(context, request, 'unsaved-ime', 'unsaved-ime-next');
+  await page.locator('#canvas').getByText('前').dblclick({ force: true });
+  const ime = await context.newCDPSession(page);
+  await ime.send('Input.imeSetComposition', { text: 'かん', selectionStart: 2, selectionEnd: 2 });
+  await finishRead();
+  await page.waitForTimeout(500);
+  await expect(page.locator('.text-editor')).toHaveText('かん');
+  await expect(shown).not.toContainText('unsaved-ime-next');
+
+  await ime.send('Input.imeSetComposition', { text: '漢', selectionStart: 1, selectionEnd: 1 });
+  await ime.send('Input.insertText', { text: '漢' });
+  await expect(shown).toContainText('unsaved-ime-next');
+  await expect.poll(textLeft).toBe('漢');
+});
+
+test('a field beside the board keeps the focus when the next board opens', async ({ context, request }) => {
+  const { page, finishRead, shown } = await whileNextLoads(context, request, 'unsaved-focus', 'unsaved-focus-next');
+  await page.keyboard.press('l');
+  const search = page.locator('.library input');
+  await expect(search).toBeFocused();
+  await page.keyboard.type('PC');
+  await finishRead();
+  await expect(shown).toContainText('unsaved-focus-next');
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('PC');
 });

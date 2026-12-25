@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { blank } from './helpers';
 import { stubPage, versionedDisk } from './page';
 import type { DeviceNode } from '../src/model/types';
@@ -191,6 +191,52 @@ describe('edits made while another board is loading', () => {
     } finally {
       confirm.mockRestore();
     }
+  });
+});
+
+describe('text being typed on the board when another board has loaded', () => {
+  /** `typed` as the text of n1, held outside the board until it is committed; the IME converts it until `convert` is called. */
+  async function typing(typed: string) {
+    const page = await start('a', 'b', 'c');
+    const { attachTyping } = await import('../src/model/store');
+    let convert = () => {};
+    let converting: Promise<void> | null = new Promise((resolve) => {
+      convert = () => { converting = null; resolve(); };
+    });
+    let held = true;
+    const commit = vi.fn(() => {
+      if (held) page.state().updateNode('n1', { text: typed });
+      held = false;
+    });
+    onTestFinished(attachTyping({ converting: () => converting, commit }));
+    page.state().select(['n1']);
+    return { ...page, commit, convert: () => convert() };
+  }
+
+  it('leaves no shape selected for the keys typed on, once the text is written and the board read again', async () => {
+    const { state, click, wait, now, convert } = await typing('typed');
+    convert();
+    click('b');
+    await wait(150);
+    expect(now()).toBe('a');
+    expect(state().doc.nodes[0]).toMatchObject({ text: 'typed' });
+    expect(state().selection).toEqual([]);
+  });
+
+  it.each([
+    ['going back to the board on screen', 'a'],
+    ['choosing another board', 'c'],
+  ])('is not committed for a board given up by %s during a conversion', async (_how, chosen) => {
+    const { click, wait, now, commit, convert } = await typing('typed');
+    click('b');
+    await wait(150);
+    expect(now()).toBe('a');
+    click(chosen);
+    convert();
+    await wait(50);
+    expect(commit).not.toHaveBeenCalled();
+    await wait(1000);
+    expect(now()).toBe(chosen);
   });
 });
 

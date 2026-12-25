@@ -1,6 +1,6 @@
 import { boardLoading, useStore } from '../model/store';
 import { boardAt, boardBeside } from './BoardTabs';
-import { composing, isCatcher, isField, leaveField, overBoard } from './keys';
+import { composing, isCatcher, isField, overBoard } from './keys';
 
 /**
  * The keys other apps use for the next and the previous tab: 1, −1, or 0 for any other key.
@@ -80,8 +80,12 @@ function onTabKey(e: KeyboardEvent): void {
   e.stopPropagation();
   let to = findTab();
   if (!to) return;
-  // Found again, not reused: a project name committed by the blur changes the tabs.
-  if (leaveField()) to = findTab();
+  const field = document.activeElement;
+  if (isField(field)) {
+    field.blur();
+    // Found again, not reused: a project name committed by the blur changes the tabs.
+    to = findTab();
+  }
   if (to) useStore.getState().openBoard(to);
 }
 
