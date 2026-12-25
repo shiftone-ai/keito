@@ -50,6 +50,24 @@ async function start(...ids: string[]) {
   };
 }
 
+/** `typed` as the text of n1 (null: as it was), held outside the board until it is committed; the IME converts it until `convert` is called. */
+async function typing(typed: string | null) {
+  const page = await start('a', 'b', 'c');
+  const { attachTyping } = await import('../src/model/store');
+  let convert = () => {};
+  let converting: Promise<void> | null = new Promise((resolve) => {
+    convert = () => { converting = null; resolve(); };
+  });
+  let held = true;
+  const commit = vi.fn(() => {
+    if (held && typed !== null) page.state().updateNode('n1', { text: typed });
+    held = false;
+  });
+  onTestFinished(attachTyping({ converting: () => converting, commit }));
+  page.state().select(['n1']);
+  return { ...page, commit, convert: () => convert() };
+}
+
 describe('⌘⇧] / ⌘⇧[ pressed again before the board opens', () => {
   it('goes one tab further on each press', async () => {
     const { press, shown } = await start('a', 'b', 'c');
@@ -195,24 +213,6 @@ describe('edits made while another board is loading', () => {
 });
 
 describe('text being typed on the board when another board has loaded', () => {
-  /** `typed` as the text of n1 (null: as it was), held outside the board until it is committed; the IME converts it until `convert` is called. */
-  async function typing(typed: string | null) {
-    const page = await start('a', 'b', 'c');
-    const { attachTyping } = await import('../src/model/store');
-    let convert = () => {};
-    let converting: Promise<void> | null = new Promise((resolve) => {
-      convert = () => { converting = null; resolve(); };
-    });
-    let held = true;
-    const commit = vi.fn(() => {
-      if (held && typed !== null) page.state().updateNode('n1', { text: typed });
-      held = false;
-    });
-    onTestFinished(attachTyping({ converting: () => converting, commit }));
-    page.state().select(['n1']);
-    return { ...page, commit, convert: () => convert() };
-  }
-
   it('leaves no shape selected for the keys typed on, once the text is written and the board read again', async () => {
     const { state, click, wait, now, convert } = await typing('typed');
     convert();
@@ -249,6 +249,101 @@ describe('text being typed on the board when another board has loaded', () => {
     expect(commit).not.toHaveBeenCalled();
     await wait(1000);
     expect(now()).toBe(chosen);
+  });
+});
+
+describe('text being typed on the board while a new one is made', () => {
+  async function making() {
+    const page = await typing('typed');
+    const { box, state, wait } = page;
+    state().newBoard({ ...blank('new'), meta: { title: 'new', project: 'P' } });
+    await wait(150);
+    expect(page.now()).toBe('a');
+    return { ...page, written: () => box.kept.get('a')?.doc.nodes[0] };
+  }
+
+  it('is saved to the board left, once its conversion ends', async () => {
+    const { convert, shown, written } = await making();
+    convert();
+    expect(await shown()).toBe('new');
+    expect(written()).toMatchObject({ text: 'typed' });
+  });
+
+  it('is not committed, nor the new board made, once another board is chosen during the conversion', async () => {
+    const { box, click, convert, commit, wait, shown } = await making();
+    click('c');
+    convert();
+    await wait(50);
+    expect(commit).not.toHaveBeenCalled();
+    expect(await shown()).toBe('c');
+    expect(box.kept.has('new')).toBe(false);
+  });
+
+  it('stays on the board if it could not be saved and the user keeps it', async () => {
+    const { backend, state, convert, shown } = await making();
+    const save = backend.save;
+    vi.spyOn(backend, 'save').mockImplementation(async (doc, ...rest) => {
+      if (doc.id === 'a') throw new Error('store unavailable');
+      await save(doc, ...rest);
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    convert();
+    expect(await shown()).toBe('a');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(state().doc.nodes[0]).toMatchObject({ text: 'typed' });
+  });
+
+  it('stays on the board if it conflicts with a write elsewhere', async () => {
+    const { box, state, convert, shown, written } = await making();
+    const a = box.kept.get('a')!;
+    box.kept.set('a', { ...a, serial: a.serial + 1 });
+    convert();
+    expect(await shown()).toBe('a');
+    expect(state().saving).toBe('conflict');
+    expect(state().doc.nodes[0]).toMatchObject({ text: 'typed' });
+    expect(written()).toMatchObject({ text: 'old' });
+  });
+});
+
+describe('the board on screen deleted, while the next one loads', () => {
+  it('takes no text nor edit, and the next one does once shown', async () => {
+    const { state, wait, now, shown } = await start('a', 'b');
+    state().deleteBoard('a');
+    await wait(50);
+    expect(now()).toBe('a');
+    state().setEditing('n1');
+    state().updateNode('n1', { text: 'lost' });
+    expect(state().editing).toBeNull();
+    expect(state().doc.nodes[0]).toMatchObject({ text: 'old' });
+
+    expect(await shown()).toBe('b');
+    state().setEditing('n1');
+    expect(state().editing).toBe('n1');
+  });
+
+  it('gives way to the next one even if its own tab is clicked', async () => {
+    const { state, click, wait, shown } = await start('a', 'b');
+    state().deleteBoard('a');
+    await wait(50);
+    click('a');
+    expect(await shown()).toBe('b');
+  });
+
+  it('gives way to another board chosen meanwhile', async () => {
+    const { state, click, wait, shown } = await start('a', 'b', 'c');
+    state().deleteBoard('a');
+    await wait(50);
+    click('c');
+    expect(await shown()).toBe('c');
+  });
+
+  it('takes edits again if it could not be deleted', async () => {
+    const { backend, state, shown } = await start('a', 'b');
+    vi.spyOn(backend, 'remove').mockRejectedValueOnce(new Error('store unavailable'));
+    state().deleteBoard('a');
+    expect(await shown()).toBe('a');
+    state().updateNode('n1', { text: 'kept' });
+    expect(state().doc.nodes[0]).toMatchObject({ text: 'kept' });
   });
 });
 

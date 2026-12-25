@@ -65,8 +65,8 @@ test('such a move is offered until it is let go, which is asked about first', as
   expect(await boxes()).toEqual(before);
 });
 
-/** The board `left` on screen with the read of the one its tab was clicked for held up; `finishRead` lets it end, and resolves once it has. */
-async function whileNextLoads(context: BrowserContext, request: APIRequestContext, left: string, next: string, node: object = box('n1', 0, '前')) {
+/** The board `left` on screen with the read of `next`, asked for by `ask` (its tab clicked), held up; `finishRead` lets it end, and resolves once it has. */
+async function whileNextLoads(context: BrowserContext, request: APIRequestContext, left: string, next: string, node: object = box('n1', 0, '前'), ask = (page: Page) => page.locator('.board-tab', { hasText: next }).click()) {
   for (const id of [left, next])
     await request.put(`/api/boards/${id}`, { headers: { 'If-Match': '*' }, data: { version: 1, id, meta: { title: id, project: left }, nodes: [node], edges: [] } });
   const page = await openBoard(context, left);
@@ -78,7 +78,7 @@ async function whileNextLoads(context: BrowserContext, request: APIRequestContex
     await route.continue();
   });
   const asked = page.waitForRequest(`**/api/boards/${next}`);
-  await page.locator('.board-tab', { hasText: next }).click();
+  await ask(page);
   await asked;
   return {
     page,
@@ -90,6 +90,7 @@ async function whileNextLoads(context: BrowserContext, request: APIRequestContex
     shown: page.locator('.board-tab.on'),
     textLeft: async () => (await (await request.get(`/api/boards/${left}`)).json()).nodes[0].text,
     projectOf: async (id: string) => (await (await request.get(`/api/boards/${id}`)).json()).meta.project,
+    titleOf: async (id: string) => (await (await request.get(`/api/boards/${id}`)).json()).meta.title,
   };
 }
 
@@ -152,4 +153,29 @@ test('a list cell still being filled in is saved when the next board opens', asy
   await finishRead();
   await expect(shown).toContainText('unsaved-cell-next');
   await expect.poll(textLeft).toBe('新しい機材');
+});
+
+test('a title being typed when the next board opens does not go on into its title', async ({ context, request }) => {
+  const { page, finishRead, shown, titleOf } = await whileNextLoads(context, request, 'unsaved-title', 'unsaved-title-next');
+  const field = page.locator('aside.inspector').getByLabel('タイトル（図面名称）');
+  await field.fill('入力した題');
+  await finishRead();
+  await expect(shown).toContainText('unsaved-title-next');
+  await page.keyboard.type('0');
+  await expect(field).toHaveValue('unsaved-title-next');
+  await expect(field).not.toBeFocused();
+  await expect.poll(() => titleOf('unsaved-title')).toBe('入力した題');
+});
+
+test('a deleted board takes no typing while the next one loads', async ({ context, request }) => {
+  const { page, finishRead, shown } = await whileNextLoads(context, request, 'unsaved-deleted', 'unsaved-deleted-next', undefined, async (page) => {
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: 'ボードを削除' }).click();
+  });
+  await page.locator('#canvas').getByText('前').dblclick({ force: true });
+  await expect(page.locator('.text-editor')).toHaveCount(0);
+  await finishRead();
+  await expect(shown).toContainText('unsaved-deleted-next');
+  await page.locator('#canvas').getByText('前').dblclick({ force: true });
+  await expect(page.locator('.text-editor')).toBeFocused();
 });

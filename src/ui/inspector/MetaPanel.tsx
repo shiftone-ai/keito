@@ -106,7 +106,7 @@ export function MetaPanel() {
       {/* An old state from the history, on screen, is for looking at: its settings cannot be changed. */}
       <fieldset className="plain" disabled={viewing}>
       <Section title="基本情報">
-        <Field label="タイトル（図面名称）" value={meta.title} onChange={set('title')} />
+        <Field key={boardId} label="タイトル（図面名称）" value={meta.title} onChange={set('title')} />
         <ProjectField value={meta.project ?? ''} />
         <label className="field">
           <span>ボードの種類</span>
