@@ -6,8 +6,8 @@
  *         [--pictures-per-project 10GB]         … the most a project's pictures take together
  *         [--min-free-disk 5GB]                 … the free space a picture kept leaves on the disk they are kept on
  *         [--keep-unused-pictures 30d]          … how long a picture no board uses is kept
- *   init <案件名> [--board <ボード名>]            make a shared project (one board, one shape)
- *        [--kind system|software|free]           … the kind of board (default: free)
+ *   init <案件名> [--board <ボード名>]            make a shared project (one board, holding one shape or, on a sequence board, one diagram)
+ *        [--kind system|software|sequence|free]  … the kind of board (default: free)
  *   invite <案件 id> --role viewer|editor        make an invite to the project, to see it or edit it too
  *          [--server ws://…] [--app http://…]   … and print the link that joins it
  *   invites <案件 id>                            list the project's invites
@@ -50,9 +50,7 @@ const { values, positionals } = parseArgs({
 /** What the administration commands call each role. */
 const ROLES: Record<Role, string> = { viewer: '閲覧', editor: '編集' };
 
-/** The kinds of board a new shared project may begin with: a sequence board has no shapes to share yet. */
-const INIT_KINDS: readonly BoardKind[] = KIND_ORDER.filter((k) => k !== 'sequence');
-const isInitKind = (kind: string): kind is BoardKind => INIT_KINDS.includes(kind as BoardKind);
+const isBoardKind = (kind: string): kind is BoardKind => KIND_ORDER.includes(kind as BoardKind);
 
 /** The units a size and a period given to `serve` are written in, in bytes and in milliseconds. */
 const BYTES = { '': 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3, TB: 1024 ** 4 };
@@ -96,9 +94,9 @@ if (command === 'serve') {
   process.once('SIGINT', () => void stop());
   process.once('SIGTERM', () => void stop());
 } else if (command === 'init') {
-  if (!arg?.trim()) fail(`案件名を指定してください: init <案件名> [--board <ボード名>] [--kind ${INIT_KINDS.join('|')}]`);
+  if (!arg?.trim()) fail(`案件名を指定してください: init <案件名> [--board <ボード名>] [--kind ${KIND_ORDER.join('|')}]`);
   const kind = values.kind ?? 'free';
-  if (!isInitKind(kind)) fail(`ボードの種類が正しくありません: ${kind}（${INIT_KINDS.join('・')} のどれか）`);
+  if (!isBoardKind(kind)) fail(`ボードの種類が正しくありません: ${kind}（${KIND_ORDER.join('・')} のどれか）`);
   const seed = store.initProject({ title: arg.trim(), board: values.board?.trim() || '配置', shape: '図形', kind });
   store.close();
   console.log(`案件を作りました: ${seed.title}\nproject: ${seed.id}\nboard: ${seed.board.id}`);

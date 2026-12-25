@@ -21,7 +21,7 @@ export function NodePanel({ n }: { n: Node }) {
         <Head title="シーケンス図" id={n.id} />
         <Section title="ソース">
           <div className="seq-source">
-            <Field label="テキストで書きます" value={n.text} onChange={(v) => patch({ text: v })} multiline />
+            <Field at={{ id: n.id, field: 'text' }} label="テキストで書きます" value={n.text} onChange={(v) => patch({ text: v })} multiline />
           </div>
           <details className="howto">
             <summary>書き方</summary>
@@ -227,7 +227,9 @@ export function NodePanel({ n }: { n: Node }) {
 /** Which sequence item a comment is pinned to, if any: set by where the sticky is put. */
 function PinNote({ n }: { n: StickyNode }) {
   const doc = useStore(shownDoc);
+  const takes = useTakes();
   const pin = pinLabel(doc, n);
+  if (!pin && !takes('pins')) return null;
   if (!pin) return <p className="hint">シーケンス図の矢印やノートの上に置くと、その処理へのコメントになり、書き換えても付いていきます。</p>;
   return <p className={`pin-note${pin.lost ? ' lost' : ''}`}>{pin.lost ? '対象の処理がシーケンス図から消えました。別の処理の上に置き直すと付け直せます。' : `対象: ${pin.text}`}</p>;
 }

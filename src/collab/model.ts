@@ -1,8 +1,10 @@
 import * as Y from 'yjs';
-import type { Doc } from '../model/types';
-import { boardEntries, boardLines, boardNodes, liveBoard, putBoard } from './boards';
+import type { BoardKind } from '../model/kinds';
+import { startingNodes } from '../model/presets';
+import type { Doc, Node } from '../model/types';
+import { addBoard, boardEntries, boardLines, boardNodes, liveBoard, putBoard } from './boards';
 import { boardsShowing, sharedDevices } from './devices';
-import type { BoardEdit } from './edits';
+import { type BoardEdit, noEdit } from './edits';
 import { type YMap, readInOrder, textOf } from './entries';
 import { readLines, writeLines } from './lines';
 import { readListOrder, writeListOrder } from './listOrder';
@@ -28,31 +30,34 @@ export interface ProjectSeed {
   id: string;
   title: string;
   board: { id: string; title: string; kind?: Doc['kind'] };
+  /** Its first node: a shape, or on a sequence board the diagram one starts with (see startingNodes), under its id. */
   shape: { id: string; text: string; x: number; y: number; w: number; h: number };
 }
 
 const META = 'project';
 
-/** Write a new project into an empty Y.Doc: its id, schema and title, and one board holding one shape. */
+/** Write a new project into an empty Y.Doc: its id, schema and title, and one board holding its first node. */
 export function seedProject(ydoc: Y.Doc, seed: ProjectSeed): void {
   ydoc.transact(() => {
     const meta = ydoc.getMap<unknown>(META);
     meta.set('id', seed.id);
     meta.set('schema', SCHEMA);
     meta.set('title', seed.title);
-    const nodes = putBoard(ydoc, { ...seed.board, kind: seed.board.kind ?? 'free' });
-    const { id, text, x, y, w, h } = seed.shape;
-    const node = new Y.Map<unknown>();
-    nodes.set(id, node);
-    node.set('id', id);
-    node.set('type', 'shape');
-    node.set('shape', 'rect');
-    node.set('color', 'white');
-    node.set('text', new Y.Text(text));
-    node.set('pos', { x, y });
-    node.set('size', { w, h });
-    node.set('order', 0);
+    const kind = seed.board.kind ?? 'free';
+    const [first = { ...seed.shape, type: 'shape', shape: 'rect', color: 'white' } satisfies Node] = startingNodes(kind);
+    putNodes(putBoard(ydoc, { ...seed.board, kind }), [{ ...first, id: seed.shape.id }]);
   });
+}
+
+const putNodes = (nodes: YMap, put: readonly Node[]): void => writeNodes(nodes, { ...noEdit(), add: put.map((node) => ({ node, back: false })) });
+
+/** Add a board to the project with what one of its kind starts with (see startingNodes), as one transaction under `origin`. Returns its id. */
+export function addStartedBoard(ydoc: Y.Doc, board: { title: string; kind: BoardKind }, origin: unknown): string {
+  return ydoc.transact(() => {
+    const id = addBoard(ydoc, board, origin);
+    putNodes(boardNodes(ydoc, id)!, startingNodes(board.kind));
+    return id;
+  }, origin);
 }
 
 /** The project's name. */

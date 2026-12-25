@@ -23,12 +23,11 @@ import { shortcuts, tell } from '../platform/io';
 import { browserDevice } from '../platform/indexeddb';
 import { browserPictures } from '../platform/pictureDevice';
 import { type BoardKind, KINDS, kindOf } from './kinds';
-import { SEQUENCE_SAMPLE } from './sequence';
 import { BOARD_ID, readBoard } from './load';
 import { docBounds, nodeRect, snap } from './geometry';
 import { allIds, freshId, prefixOf, randomId } from './ids';
 import { mineOnto } from './mine';
-import { makeNode } from './presets';
+import { startingNodes } from './presets';
 import { sampleBoards } from './sample';
 import { registerSignals } from './signals';
 import { type Entry, type SharedEdit, type ShareNode, alikeButShared, canShare, catalog, lacks, newKey, pull, stamp, takeFrom, takeNews, withSharedNow } from './shared';
@@ -66,14 +65,10 @@ const CURRENT = 'keito:current';
 
 export const emptyDoc = (title?: string): Doc => ({ version: 1, id: randomId(), meta: emptyMeta(title), nodes: [], edges: [] });
 
-/**
- * A new board of a kind, in a project. A sequence board starts with a diagram to write over, so
- * it is never a blank page.
- */
+/** A new board of a kind, in a project, with what one starts with (see startingNodes). */
 export function startBoard(kind: BoardKind, title: string, project: string): Doc {
-  const doc: Doc = { ...emptyDoc(title.trim() || KINDS[kind].label), kind: kind === 'system' ? undefined : kind };
+  const doc: Doc = { ...emptyDoc(title.trim() || KINDS[kind].label), kind: kind === 'system' ? undefined : kind, nodes: startingNodes(kind) };
   doc.meta.project = project.trim();
-  if (kind === 'sequence') doc.nodes.push(makeNode('sequence', 0, 0, new Set(), SEQUENCE_SAMPLE));
   return doc;
 }
 
@@ -1981,6 +1976,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // own board (or elsewhere) is another one: the second PC is not the first. A board that holds no
     // links to other boards (a shared project's, so far) would turn the whole paste away for one.
     const links = target.edits.takes('links');
+    const pins = target.edits.takes('pins');
     const project = s.doc.meta.project?.trim() ?? '';
     const same = links && copied.board !== s.doc.id && !!project && copied.project === project;
     const here = new Set(s.doc.nodes.map((n) => ('shared' in n ? n.shared : undefined)).filter(Boolean));
@@ -1991,6 +1987,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const unlinked = {
         ...('shared' in n && !keep ? { shared: undefined, sharedAt: undefined } : {}),
         ...('runsOn' in n && !links ? { runsOn: undefined } : {}),
+        ...('on' in n && !pins ? { on: undefined } : {}),
       };
       return { ...n, id, x: n.x + offset.x, y: n.y + offset.y, ...unlinked } as Node;
     });

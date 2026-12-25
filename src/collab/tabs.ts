@@ -11,7 +11,7 @@ import { showSharedAddress } from './join';
  * the project under an origin of its own (see client.ts): undoing the drawing never takes it back.
  */
 export interface BoardManagement {
-  /** Add an empty board to the project, and open it. */
+  /** Add a board to the project, with what one of its kind starts with, and open it. */
   add(title: string, kind: BoardKind): void;
   rename(id: string, title: string): void;
   /** Bring a deleted board back, and open it. */

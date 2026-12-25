@@ -3,12 +3,12 @@ import * as Y from 'yjs';
 import type { BoardKind } from '../model/kinds';
 import type { Doc } from '../model/types';
 import { boardPictureNames } from './boardPictures';
-import { type SharedBoardInfo, addBoard, boardLines, boardList, boardNodes, deleteBoard, deletedBoardList, renameBoard, restoreBoard } from './boards';
+import { type SharedBoardInfo, boardLines, boardList, boardNodes, deleteBoard, deletedBoardList, renameBoard, restoreBoard } from './boards';
 import { type DeviceLink, linkedTo, shareKey, sharedDevices, writeLink } from './devices';
 import type { BoardEdit } from './edits';
 import { BoardHistory } from './history';
 import { type DeviceState, type DeviceStore, type KeptProject, keepCopy, turnedAway, viewed } from './kept';
-import { type BoardParts, SCHEMA, boardDoc, projectTitle, renameProject, writeEdit } from './model';
+import { type BoardParts, SCHEMA, addStartedBoard, boardDoc, projectTitle, renameProject, writeEdit } from './model';
 import { type PictureDevice, projectPictures } from './pictures';
 import { projectPresence } from './presence';
 import { type Role, readAccess, readAnswer, readArrival, readLetGo, readRevised, writeCommit, writeCredential } from './protocol';
@@ -410,9 +410,9 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
         names.edit(false, () => draw(board, make));
       });
     },
-    /** Add an empty board to the project; returns its id, or null when no longer editing the project. */
+    /** Add a board to the project, with what one of its kind starts with; returns its id, or null when no longer editing the project. */
     addBoard(title: string, kind: BoardKind): string | null {
-      return editing() ? addBoard(ydoc, { title, kind }, manage) : null;
+      return editing() ? addStartedBoard(ydoc, { title, kind }, manage) : null;
     },
     renameBoard(id: string, title: string): void {
       if (editing()) renameBoard(ydoc, id, title, manage);

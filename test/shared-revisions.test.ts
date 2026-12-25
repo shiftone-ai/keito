@@ -144,6 +144,27 @@ describe("the history of a shared project's board", () => {
     expect(b.s().doc.nodes.find((n) => n.id === pc)).toMatchObject({ text: '配信PC', ip: '10.0.0.1' });
   });
 
+  it('keeps the source of a sequence diagram as it was then, and shows it while the source goes on being typed', async () => {
+    const a = await person();
+    const b = await person();
+    a.s().collab!.manage.add('起動手順', 'sequence');
+    const sequenceBoard = a.s().doc.id;
+    const [diagram] = a.s().doc.nodes;
+    await until(() => !!b.s().collab?.boards.some((x) => x.id === sequenceBoard), 5_000, 'the board to reach the other editor');
+    b.s().openBoard(sequenceBoard);
+    const typing = a.s().typeInto({ id: diagram.id, field: 'text' }, false)!;
+    typing.edit([{ insert: 'PC -> PJ: 確認\n' }]);
+    await a.stored();
+    const then = a.s().doc.nodes;
+    const { id, summary } = await a.named('提出');
+    typing.edit([{ insert: 'PC -> PJ: 続き\n' }]);
+    await until(() => b.list().some((r) => r.id === id), 5_000, 'the state to be listed');
+    expect(summary).toBeTruthy();
+    expect((await b.view(id)).nodes).toEqual(then);
+    expect(a.s().doc.nodes[0].text).toBe(`PC -> PJ: 続き\n${then[0].text}`);
+    expect((await asked(seed.id, sequenceBoard, token, id)).drawing?.nodes).toEqual(then);
+  });
+
   it('is named with the edit just made in it, read by someone else without changing the project, while the board goes on being edited', async () => {
     const [a, b] = [await person(), await person()];
     b.move(50);
