@@ -22,6 +22,7 @@ const STATUS: Record<CommandFailure, number> = {
   mismatch: 409,
   missing: 404,
   malformed: 400,
+  required: 400,
   unsupported: 422,
   invalid: 422,
   failed: 503,

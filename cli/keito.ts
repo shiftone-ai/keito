@@ -95,7 +95,7 @@ const option = (...names: string[]): string | undefined => {
   return undefined;
 };
 
-const dir = option('--dir');
+const dir = args[0] === 'shared' ? undefined : option('--dir');
 const boards = store(dir ? path.resolve(dir) : boardsRoot(path.resolve(here, '..', 'boards')));
 
 /** A board by id, folder name, or a piece of its title; more than one match is an error that lists them. */
@@ -386,7 +386,7 @@ async function main(): Promise<void> {
     }
 
     case 'shared':
-      return void (process.exitCode = await shared(args, option('--op'), input));
+      return void (process.exitCode = await shared(args, input));
 
     case 'url': {
       const info = find(args[0]);

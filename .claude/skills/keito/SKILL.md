@@ -17,6 +17,10 @@ keito のボードは `boards/<タイトル>__<id>/board.json` に保存され�
 
 `<ボード>` は id、フォルダ名、タイトルの一部のどれでもよい。
 
+## 共有案件
+
+共有案件のボードは `boards/` になく、上のコマンドでは扱えない。`npm run -s keito -- shared` で読み書きする（参加リンクを環境変数 `KEITO_SHARED_LINK` に入れておく）。操作の書き方は `npm run -s keito -- shared help` で確かめる。参加リンクには招待の token が入っているので、ファイルや返答に書かない。
+
 ## ボードの種類
 
 ボードには種類がある（YAML の `kind:`。`keito boards` の 3 列目）。種類に合わない要素は使わない。

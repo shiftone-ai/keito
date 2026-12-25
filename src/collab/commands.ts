@@ -17,10 +17,10 @@ import { textAt, textPlace } from './typing';
 
 /**
  * Why a command is refused: `unsupported`, no command of that type; `malformed`, a field missing,
- * unknown or not what it must be; `missing`, what it names is not on the board; `invalid`, the board
+ * unknown or not what it must be; `required`, a field emptied that cannot be; `missing`, what it names is not on the board; `invalid`, the board
  * as it is does not allow it.
  */
-export type CommandDenial = 'unsupported' | 'malformed' | 'missing' | 'invalid';
+export type CommandDenial = 'unsupported' | 'malformed' | 'required' | 'missing' | 'invalid';
 
 /** A command refused, with the field that is the reason. Nothing of it is written. */
 export class CommandRefusal extends Error {
@@ -36,16 +36,18 @@ type NewPort = Omit<Port, 'id'>;
 
 const isRecord = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
 
+const unreadable = (v: unknown, at: string): CommandRefusal => new CommandRefusal(v === null ? 'required' : 'malformed', at);
+
 function read<T>(check: Check): Read<T> {
   return (v, at) => {
-    if (!check(v)) throw new CommandRefusal('malformed', at);
+    if (!check(v)) throw unreadable(v, at);
     return v as T;
   };
 }
 const orNone = <T>(reader: Read<T>): Read<T | undefined> => (v, at) => (v === null ? undefined : reader(v, at));
 
 function readFields(v: unknown, at: string, readers: Record<string, Read<unknown>>, required: readonly string[] = []): Fields {
-  if (!isRecord(v)) throw new CommandRefusal('malformed', at);
+  if (!isRecord(v)) throw unreadable(v, at);
   const lacking = required.find((key) => !Object.hasOwn(v, key));
   if (lacking) throw new CommandRefusal('malformed', `${at}.${lacking}`);
   return Object.fromEntries(
@@ -57,16 +59,21 @@ function readFields(v: unknown, at: string, readers: Record<string, Read<unknown
 }
 
 const readNumber = read<number>(isNumber);
-const readText = read<string>(isString);
-const readName = read<string>((v) => typeof v === 'string' && !!v.trim());
+const readAppended = read<string>(isString);
+const readText: Read<string> = (v, at) => (v === null ? '' : readAppended(v, at));
+const readName: Read<string> = (v, at) => {
+  const name = readAppended(v, at);
+  if (!name.trim()) throw new CommandRefusal('required', at);
+  return name;
+};
 const readSide = read<Port['side']>((v) => v === 'left' || v === 'right');
 const readSignal: Read<string> = (v, at) => currentSignal(read<string>((s) => typeof s === 'string' && isSignal(s))(v, at));
 const readEnd: Read<EdgeEnd> = (v, at) => {
   const end = endOf(v);
-  if (!end || Object.keys(v as object).some((key) => !Object.hasOwn(end, key))) throw new CommandRefusal('malformed', at);
+  if (!end || Object.keys(v as object).some((key) => !Object.hasOwn(end, key))) throw unreadable(v, at);
   return end;
 };
-const orAppended = (whole: Read<string>): Read<WholeOrAppended> => (v, at) => (isRecord(v) ? (readFields(v, at, { append: readText }, ['append']) as { append: string }) : whole(v, at));
+const orAppended = (whole: Read<string>): Read<WholeOrAppended> => (v, at) => (isRecord(v) ? (readFields(v, at, { append: readAppended }, ['append']) as { append: string }) : whole(v, at));
 
 const isCount: Check = (v) => Number.isInteger(v) && (v as number) >= 1;
 const isHex: Check = (v) => typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v);

@@ -178,8 +178,8 @@ npm run collab -- delete <案件 id>  # 共有案件を削除する（restore <�
 | `GET /projects/<案件 id>` | `view` | 案件名、招待の権限、削除されていないすべてのボード |
 | `POST /projects/<案件 id>/commands` | `edit` | `{"op": "<操作 ID>", "command": {…}}` を 1 つ実行する |
 
-- どちらも、共同編集サーバーと同じポートで、`Authorization: Bearer <招待の token>` を付けます。経路は `server/collab/commandRoutes.ts` が受け持ち、`authenticate` と `authorize` で確かめます。変更の権限は、SQLite に書き込むトランザクションの中でもう一度確かめます。
-- 受け付ける操作は、`src/collab/commands.ts` の `FORMS` にあるものだけです（機材・ポート・線の追加・変更・削除と、共有機材の操作）。ほかの操作は、入口の `readCommand` が `unsupported` で断ります。操作を足すときは、`FORMS` と `writeCommand` に足します。
+- どちらも、共同編集サーバーと同じポートで、参加リンクのサーバーが `wss://`・`https://` なら HTTPS、`ws://`・`http://` なら HTTP で接続し（画像も同じ。`src/collab/protocol.ts` の `httpAddress`）、`Authorization: Bearer <招待の token>` を付けます。経路は `server/collab/commandRoutes.ts` が受け持ち、`authenticate` と `authorize` で確かめます。変更の権限は、SQLite に書き込むトランザクションの中でもう一度確かめます。
+- 受け付ける操作は、`src/collab/commands.ts` の `FORMS` にあるものだけです（機材・ポート・線の追加・変更・削除と、共有機材の操作）。ほかの操作は、入口の `readCommand` が `unsupported` で断ります。空にできない項目に `null` を渡すと `required` で断ります。操作を足すときは、`FORMS` と `writeCommand` に足します。
 - 操作 ID は、案件ごとに、操作の内容の SHA-256 と一緒に `ops` に記録します。変更と記録は 1 つのトランザクションで書き込みます。同じ ID で同じ内容が届くと、保存せずに成功を返し、内容が異なると `mismatch` で断ります。画面の変更の ID と同じ表を使い、画面の変更が使った ID も `mismatch` になります。
 - 追加するものの id は、案件の id と操作 ID から作ります。送り直しても、同じ id を返します。
 - 保存できなかったとき（`failed`）は、開いている画面にも変更を送りません。

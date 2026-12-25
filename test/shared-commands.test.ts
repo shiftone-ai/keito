@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { shared } from '../cli/shared';
 import type { ProjectSeed } from '../src/collab/model';
 import { allIds } from '../src/model/ids';
 import { cableTable, networkTable } from '../src/model/lists';
@@ -241,9 +242,65 @@ describe('the command line on a shared project', () => {
       [{ type: 'addDevice', device: { ...PC, watts: '120' } }, 'malformed', 'command.device.watts'],
       [{ type: 'addDevice', device: { ...PC, shared: 'key' } }, 'malformed', 'command.device.shared'],
       [{ type: 'addLine', line: { from: end, to: end } }, 'invalid', 'command.line.to'],
+      [{ type: 'changeDevice', device: 'pc', set: { text: null } }, 'required', 'command.set.text'],
+      [{ type: 'addDevice', device: { ...PC, text: ' ' } }, 'required', 'command.device.text'],
+      [{ type: 'changeDevice', device: 'pc', set: { x: null } }, 'required', 'command.set.x'],
+      [{ type: 'changePort', device: 'pc', port: 'p1', set: { signal: null } }, 'required', 'command.set.signal'],
+      [{ type: 'changeLine', line: 'line', set: { to: null } }, 'required', 'command.set.to'],
     ];
     const answers = await Promise.all(refused.map(([command]) => edit(command)));
     expect(answers.map((a) => [a.code, a.answer.reason, a.answer.at])).toEqual(refused.map(([, reason, at]) => [1, reason, at]));
     expect(storedEdits(data, seed.id)).toBe(0);
+  });
+
+  it('empties a note, a port name and a label given null', async () => {
+    const pc = await saved({ type: 'addDevice', device: { ...PC, note: '確認' } });
+    const monitor = await saved({ type: 'addDevice', device: { ...MONITOR, note: null } });
+    const line = await saved({ type: 'addLine', line: { from: { node: pc, port: 'p1' }, to: { node: monitor, port: 'p1' }, label: '映像', note: '予備' } });
+    await saved({ type: 'changeDevice', device: pc, set: { note: null } });
+    await saved({ type: 'changePort', device: pc, port: 'p1', set: { name: null } });
+    await saved({ type: 'changeLine', line, set: { label: null, note: null } });
+    const now = await boardNow();
+    expect(deviceIn(now, pc)).toMatchObject({ text: PC.text, note: '', ports: [{ id: 'p1', name: '' }] });
+    expect(deviceIn(now, monitor)?.note).toBe('');
+    expect(now.edges).toEqual([expect.objectContaining({ id: line, label: '', note: '' })]);
+  });
+
+  it('answers every wrong use as JSON with exit code 2, naming what is wrong', async () => {
+    const wrong: [string[], string, string?][] = [
+      [['boards', 'extra'], 'arguments'],
+      [['show', seed.board.id, 'extra'], 'arguments'],
+      [['show', '--json'], 'arguments'],
+      [['help', 'extra'], 'arguments'],
+      [['nothing'], 'command'],
+      [['edit', '--op'], '--op'],
+      [['edit', '--op', ''], '--op'],
+      [['boards', '--op', 'x'], '--op'],
+      [['boards', '--dir'], 'arguments'],
+      [['edit', 'nowhere.json'], 'file'],
+      [['boards'], 'KEITO_SHARED_LINK', ''],
+      [['boards'], 'KEITO_SHARED_LINK', link(token, seed.id, 'ftp://127.0.0.1')],
+      [['boards'], 'KEITO_SHARED_LINK', link(token, seed.id, 'localhost:1235')],
+    ];
+    const results = await Promise.all(wrong.map(([args, , given]) => keito(args, { given })));
+    expect(results.map((r) => [r.code, r.answer.reason, r.answer.at])).toEqual(wrong.map(([, at]) => [2, 'usage', at]));
+  });
+
+  it('takes an edit without a file on a terminal for a wrong use, reading nothing', async () => {
+    const printed = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const terminal = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    vi.stubEnv('KEITO_SHARED_LINK', link());
+    const input = vi.fn(async () => '');
+    try {
+      expect(await shared(['edit'], input)).toBe(2);
+      expect(JSON.parse(String(printed.mock.lastCall![0]))).toMatchObject({ ok: false, reason: 'usage', at: 'file' });
+      expect(input).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      printed.mockRestore();
+      if (terminal) Object.defineProperty(process.stdin, 'isTTY', terminal);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    }
   });
 });
