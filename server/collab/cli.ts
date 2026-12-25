@@ -6,8 +6,8 @@
  *         [--pictures-per-project 10GB]         … the most a project's pictures take together
  *         [--min-free-disk 5GB]                 … the free space a picture kept leaves on the disk they are kept on
  *         [--keep-unused-pictures 30d]          … how long a picture no board uses is kept
- *   init <案件名> [--board <ボード名>]            make a shared project (one board, one shape)
- *        [--kind system|software|free]           … the kind of board (default: free)
+ *   init <案件名> [--board <ボード名>]            make a shared project (one board, holding one shape or, on a sequence board, one diagram)
+ *        [--kind system|software|sequence|free]  … the kind of board (default: free)
  *   invite <案件 id> --role viewer|editor        make an invite to the project, to see it or edit it too
  *          [--server ws://…] [--app http://…]   … and print the link that joins it
  *   invites <案件 id>                            list the project's invites

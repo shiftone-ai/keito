@@ -12,7 +12,7 @@ import type { Doc, Revision } from '../../src/model/types';
  * is whole and lasting once it returns; one that throws has changed nothing.
  */
 export interface CollabStore {
-  /** Make a new project with one board (a free board unless `kind` says) holding one shape; returns the ids it was given. */
+  /** Make a new project with one board (a free board unless `kind` says) holding one shape, or on a sequence board the diagram one starts with; returns the ids it was given. */
   initProject(input: { title: string; board: string; shape: string; kind?: Doc['kind'] }): ProjectSeed;
 
   /** A new invite to a project (an editor's unless `role` says); the secret is returned this once and kept only as a hash. */
