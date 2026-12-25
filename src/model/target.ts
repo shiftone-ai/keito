@@ -1,4 +1,5 @@
 import type { Backend } from '../platform/storage';
+import type { RestorePlan } from '../collab/impact';
 import type { EditKind } from '../collab/scope';
 import type { TextDelta } from './delta';
 import type { State } from './store';
@@ -161,13 +162,20 @@ export interface Boards {
   address(id: string): void;
 }
 
-/** The history of a shared project's board: the server takes it, and this page reads it and names the board as it is. */
+/** The history of a shared project's board: the server takes it, and this page reads it, names the board as it is, and has it restored. */
 export interface SharedHistory {
   list(): Revision[];
   /** The drawing of one state; null for one no longer kept. */
   load(id: string): Promise<Doc | null>;
   /** Keep the board as it is now, the edit under way included, under a name. Rejects, in words for the user, when it is not kept. */
   keep(name: string): Promise<void>;
+  /** What restoring the board to one state does, to be shown before it is asked for; null for a state no longer kept. Rejects, in words for the user, where it cannot be told. */
+  planRestore(id: string): Promise<RestorePlan | null>;
+  /**
+   * Restore the board as planned, as one step to undo: 'changed', nothing done, when the board has
+   * changed since in a way the plan does not show. Rejects, in words for the user, when it is not done.
+   */
+  restore(plan: RestorePlan): Promise<'restored' | 'changed'>;
 }
 
 /** What only this machine's store keeps of the board: its history, its project's other boards, and what is written to it elsewhere. */

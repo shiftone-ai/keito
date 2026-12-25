@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import type { Change, Items } from './edits';
-import { type Run, inOrder, placeRuns } from './order';
+import { type Run, inOrder, placeRuns, runsBetween } from './order';
 
 /**
  * Reading and writing the project's Y.Maps that hold things by id (a board's nodes and lines, a
@@ -64,6 +64,9 @@ export function moveEntries(map: YMap, runs: readonly Run[]): void {
   map.forEach((entry, id) => entry instanceof Y.Map && places.set(id, orderOf(entry)));
   placeRuns(places, runs, (id) => places.has(id), (id, place) => (map.get(id) as YMap).set('order', place));
 }
+
+/** Put the entries of a map in the order of `ids`, which names each of them, within the caller's transaction. */
+export const arrange = (map: YMap, ids: readonly string[]): void => moveEntries(map, runsBetween(readInOrder(map, (id) => ({ id })).map((x) => x.id), ids));
 
 /** Set each value of a change under its key (but those `apart`), taking off the keys set to undefined. */
 export function setEach(entry: YMap, change: Change, apart: ReadonlySet<string> = new Set()): void {

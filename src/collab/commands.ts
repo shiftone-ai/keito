@@ -1,5 +1,4 @@
 import * as Y from 'yjs';
-import { changedPart } from '../model/delta';
 import { docBounds } from '../model/geometry';
 import { junctionSignal } from '../model/presets';
 import { currentSignal, isSignal } from '../model/signals';
@@ -13,7 +12,7 @@ import { endOf, isLineValue } from './lines';
 import { boardDoc, writeEdit } from './model';
 import { isNodeValue } from './nodes';
 import { ATTRIBUTES, LINE_ATTRIBUTES } from './scope';
-import { textAt, textPlace } from './typing';
+import { textAt, textPlace, writeWhole } from './typing';
 
 /**
  * Why a command is refused: `unsupported`, no command of that type; `malformed`, a field missing,
@@ -186,10 +185,10 @@ function writeText(ydoc: Y.Doc, board: string, at: TextAt, value: WholeOrAppende
   if (value === undefined) return;
   const place = textPlace(ydoc, board, at);
   if (!place) throw new CommandRefusal('missing', `command.set.${at.field}`);
+  if (typeof value === 'string') return writeWhole(place, value);
   const text = textAt(place);
-  if (!text) place.holder.set(place.key, new Y.Text(typeof value === 'string' ? value : textOf(place.holder.get(place.key)) + value.append));
-  else if (typeof value === 'string') text.applyDelta(changedPart(text.toString(), value) as never[]);
-  else text.insert(text.length, value.append);
+  if (text) text.insert(text.length, value.append);
+  else place.holder.set(place.key, new Y.Text(textOf(place.holder.get(place.key)) + value.append));
 }
 
 function allowedLink(ydoc: Y.Doc, doc: Doc, command: Extract<Command, { type: 'linkDevice' | 'unlinkDevice' | 'runOn' | 'deleteSharedDevice' }>): DeviceLink {

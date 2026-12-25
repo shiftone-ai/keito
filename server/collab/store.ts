@@ -2,6 +2,13 @@ import type { ProjectSeed } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
 import type { Doc, Revision } from '../../src/model/types';
 
+/** A state put in a board's history, and the ids of those it takes the place of. */
+export interface KeptState {
+  entry: Revision;
+  drawing: Doc;
+  drop: readonly string[];
+}
+
 /**
  * What the collaboration server keeps of the shared projects: their edits, their invites, and which of
  * their pictures no board uses (the pictures' bytes are kept apart, see PictureEngine), and the history
@@ -91,7 +98,15 @@ export interface CollabStore {
   revision(project: string, board: string, id: string): Doc | null;
 
   /** Put a state in a board's history and take off those of it in `drop`, in one. `refusal` and 'deleted' as for `commit`. */
-  addRevision<R extends string>(project: string, board: string, state: { entry: Revision; drawing: Doc; drop: readonly string[] }, refusal?: () => R | null): 'stored' | 'deleted' | R;
+  addRevision<R extends string>(project: string, board: string, state: KeptState, refusal?: () => R | null): 'stored' | 'deleted' | R;
+
+  /**
+   * Store, in one, the edit restoring a board of the project and the state it replaces (put in the
+   * board's history as by `addRevision`; null for one there already). `make`, run in one with the
+   * write, gives them, or why there is nothing to restore: that is then returned, and nothing stored.
+   * `refusal` and 'deleted' as for `commit`.
+   */
+  restoreBoard<F extends string, R extends string>(project: string, board: string, make: () => { update: Uint8Array; replaced: KeptState | null } | F, refusal: () => R | null): 'stored' | 'deleted' | F | R;
 
   /** Give a state in the history of a board of the project a name. `refusal` and 'deleted' as for `commit`. */
   nameRevision<R extends string>(project: string, id: string, name: string, refusal?: () => R | null): 'stored' | 'deleted' | R;

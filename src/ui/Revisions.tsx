@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RestorePlan, restoreImpact } from '../collab/impact';
 import { projectLookingOnly } from '../collab/role';
 import { type Diff, describe, diff, labelOf } from '../model/history';
-import { loadState, useStore } from '../model/store';
+import { loadState, planRestore, restoreShared, useStore } from '../model/store';
 import type { Doc, Revision } from '../model/types';
 import { composing } from './keys';
 import { ask, copyText } from '../platform/io';
@@ -26,7 +27,7 @@ const SHOWN = 12;
  * The board's history in the board panel. States are kept on their own as the board is worked on;
  * a name keeps one for good ("先方提出"). Any of them can be opened, compared with the board as it
  * is now, or gone back to. A shared project's server keeps its boards' history: there it is read, and
- * the board as it is now named.
+ * the board as it is now named, and any of them gone back to.
  */
 export function Revisions() {
   const doc = useStore((s) => s.doc);
@@ -181,28 +182,7 @@ function Compare({ entry, onClose }: { entry: Revision; onClose: () => void }) {
           {then === null && <p className="error">{failure}</p>}
           {d && (
             <>
-              {(['devices', 'cables'] as const).map((k) => (
-                <section key={k}>
-                  <h4>{k === 'devices' ? '機材' : 'ケーブル'}</h4>
-                  {d[k].length ? (
-                    <ul className="changes">
-                      {d[k].map((c, i) => (
-                        <li key={i} className={c.kind === '追加' ? 'add' : c.kind === '削除' ? 'del' : 'mod'}>
-                          <b>{c.kind}</b> {c.what}
-                          {c.detail && <small>{c.detail}</small>}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="hint">変わっていません。</p>
-                  )}
-                </section>
-              ))}
-              {d.others.added + d.others.removed + d.others.changed > 0 && (
-                <p className="hint">
-                  図形・メモ・矢印など: 追加 {d.others.added}・削除 {d.others.removed}・変更 {d.others.changed}
-                </p>
-              )}
+              <Changes d={d} none="変わっていません。" />
               <div className="row">
                 <span className="grow" />
                 <button
@@ -225,11 +205,143 @@ function Compare({ entry, onClose }: { entry: Revision; onClose: () => void }) {
   );
 }
 
+/** The changes between two states of a board, device by device and cable by cable. */
+function Changes({ d, none }: { d: Diff; none: string }) {
+  return (
+    <>
+      {(['devices', 'cables'] as const).map((k) => (
+        <section key={k}>
+          <h4>{k === 'devices' ? '機材' : 'ケーブル'}</h4>
+          {d[k].length ? (
+            <ul className="changes">
+              {d[k].map((c, i) => (
+                <li key={i} className={c.kind === '追加' ? 'add' : c.kind === '削除' ? 'del' : 'mod'}>
+                  <b>{c.kind}</b> {c.what}
+                  {c.detail && <small>{c.detail}</small>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="hint">{none}</p>
+          )}
+        </section>
+      ))}
+      {d.others.added + d.others.removed + d.others.changed > 0 && (
+        <p className="hint">
+          図形・メモ・矢印など: 追加 {d.others.added}・削除 {d.others.removed}・変更 {d.others.changed}
+        </p>
+      )}
+    </>
+  );
+}
+
+const LINKS = [
+  ['orphaned', 'つながっていた共有機材がすでにないため、共有・動作ホストの関連が外れます（名前や IP などは、この時点の値になります）'],
+  ['unlinked', 'ほかのボードの機材との共有・動作ホストの関連が外れます'],
+  ['linked', 'ほかのボードの機材との共有・動作ホストの関連が戻ります（名前や IP などは、共有機材の今の値）'],
+] as const;
+
+/** What restoring a shared board to a state of its history does to it, asked before it is done; asked again when the board changes meanwhile. */
+function Restore({ entry, onClose }: { entry: Revision; onClose: () => void }) {
+  const [plan, setPlan] = useState<RestorePlan | null>(null);
+  const [state, setState] = useState<'reading' | 'asking' | 'restoring'>('reading');
+  const [note, setNote] = useState('');
+  const live = useRef(true);
+  const impact = useMemo(() => plan && restoreImpact(plan), [plan]);
+
+  const attempt = async (doing: 'reading' | 'restoring', work: () => Promise<void>): Promise<void> => {
+    setState(doing);
+    try {
+      await work();
+    } catch (e) {
+      if (live.current) setNote(e instanceof Error ? e.message : String(e));
+    }
+    if (live.current) setState('asking');
+  };
+  const read = async (): Promise<void> => {
+    const next = await planRestore(entry.id);
+    if (!live.current) return;
+    setPlan(next);
+    if (!next) setNote('この時点の図が見つかりませんでした。');
+  };
+  const restore = (of: RestorePlan) =>
+    attempt('restoring', async () => {
+      setNote('');
+      if ((await restoreShared(of)) === 'restored') return onClose();
+      if (!live.current) return;
+      setPlan(null);
+      setNote('確認している間に、ボードか共有機材が変わりました。まだ戻していません。変わる内容をもう一度確かめてください。');
+      await read();
+    });
+
+  useEffect(() => {
+    live.current = true;
+    void attempt('reading', read);
+    return () => {
+      live.current = false;
+    };
+  }, [entry.id]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && state !== 'restoring' && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose, state]);
+
+  const close = () => state !== 'restoring' && onClose();
+  return (
+    <div className="modal-bg" onPointerDown={close}>
+      <div className="modal compare" onPointerDown={(e) => e.stopPropagation()}>
+        <header>
+          <h2>今の図を「{labelOf(entry)}」に戻しますか？</h2>
+          <button disabled={state === 'restoring'} onClick={close}>
+            ×
+          </button>
+        </header>
+        <div className="modal-body">
+          {note && <p className="error">{note}</p>}
+          {state === 'reading' && <p className="hint">読み込み中…</p>}
+          {impact?.none && <p className="hint">今の図は、この時点と同じ内容です。</p>}
+          {impact && !impact.none && (
+            <>
+              <p className="hint">今の図は、次のように変わります（配置と並び順の変更は、一覧に出ません）。ほかのボードは変わりません。今の図は履歴に残ります。</p>
+              {LINKS.map(
+                ([kind, text]) =>
+                  impact[kind].length > 0 && (
+                    <section key={kind}>
+                      <h4>{text}</h4>
+                      <ul className="changes">
+                        {impact[kind].map((name, i) => (
+                          <li key={i}>{name}</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ),
+              )}
+              <Changes d={impact.changes} none="変わりません。" />
+            </>
+          )}
+          <div className="row">
+            <span className="grow" />
+            <button disabled={state === 'restoring'} onClick={close}>
+              やめる
+            </button>
+            <button className="primary" disabled={state !== 'asking' || !plan || impact?.none} onClick={() => plan && void restore(plan)}>
+              {state === 'restoring' ? '戻しています…' : 'この内容に戻す'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Shown across the top of the board while an older state is open. */
 export function RevisionBanner() {
   const viewing = useStore((s) => s.viewing);
   const shared = useStore((s) => !!s.collab);
+  const looking = useStore(projectLookingOnly);
   const [comparing, setComparing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   if (!viewing) return null;
   const { entry } = viewing;
   const st = useStore.getState;
@@ -240,9 +352,10 @@ export function RevisionBanner() {
       </span>
       <span className="grow" />
       <button onClick={() => setComparing(true)}>今との違い</button>
-      {!shared && (
+      {!looking && (
         <button
           onClick={() => {
+            if (shared) return setRestoring(true);
             void ask('今の図をこの時点の内容に戻しますか？ 今の状態は履歴に残るので、あとから戻せます。').then((yes) => yes && st().restoreRevision());
           }}
         >
@@ -253,6 +366,7 @@ export function RevisionBanner() {
         現在の図に戻る
       </button>
       {comparing && <Compare entry={entry} onClose={() => setComparing(false)} />}
+      {restoring && <Restore entry={entry} onClose={() => setRestoring(false)} />}
     </div>
   );
 }
