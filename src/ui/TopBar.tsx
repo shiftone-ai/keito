@@ -1,9 +1,8 @@
 import { ProjectMenu } from './ProjectMenu';
-import { fromYaml } from '../model/dsl';
+import { boardOfFile } from '../model/boardFile';
 import { lookingNote, projectLookingOnly } from '../collab/role';
 import { SHARED_SO_FAR } from '../collab/scope';
-import { randomId } from '../model/ids';
-import { type CollabState, type State, duplicateBoard, emptyDoc, saveNow, shownDoc, useStore, useTakes } from '../model/store';
+import { type CollabState, type State, duplicateBoard, saveNow, shownDoc, useStore, useTakes } from '../model/store';
 import { tidy } from '../model/tidy';
 import { kindOf } from '../model/kinds';
 import { openComments } from '../model/comments';
@@ -15,8 +14,8 @@ import { ask, pickTextFile, saveFile, shortcuts, tell } from '../platform/io';
 import { startUpdate, useUpdate } from '../platform/update';
 
 /** Export the board as one self-contained file, pictures included. */
-export async function saveBoardFile(): Promise<void> {
-  const doc = await inlineImages(shownDoc(useStore.getState()));
+export async function saveBoardFile(board: Doc): Promise<void> {
+  const doc = await inlineImages(board);
   await saveFile(`${safeName(doc.meta.title)}.keito.json`, JSON.stringify(doc, null, 2), 'application/json');
 }
 
@@ -24,16 +23,7 @@ async function openFile(): Promise<void> {
   const f = await pickTextFile('.json,.yaml,.yml');
   if (!f) return;
   try {
-    let doc: Doc;
-    if (/\.ya?ml$/i.test(f.name)) {
-      doc = fromYaml(f.text, emptyDoc(f.name.replace(/\.ya?ml$/i, '')));
-    } else {
-      doc = JSON.parse(f.text) as Doc;
-      if (doc.version !== 1 || !Array.isArray(doc.nodes) || !Array.isArray(doc.edges)) throw new Error('keito のファイルではありません');
-    }
-    // An opened file becomes a board of its own rather than replacing one that shares its id.
-    if (useStore.getState().boards.some((b) => b.id === doc.id)) doc = { ...doc, id: randomId() };
-    useStore.getState().newBoard(doc);
+    useStore.getState().newBoard(boardOfFile(f.name, f.text));
   } catch (e) {
     void tell(`開けませんでした: ${e instanceof Error ? e.message : e}`);
   }

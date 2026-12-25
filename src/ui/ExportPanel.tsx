@@ -12,7 +12,8 @@ import type { Doc } from '../model/types';
 import { labelOf } from '../model/history';
 import { useProjectTabs } from './BoardTabs';
 import { inlineImages, safeName } from '../platform/storage';
-import { isSharedSrc } from '../collab/pictureRef';
+import { lostWhy, pictureOf, withCarried, withPictures } from '../collab/carry';
+import { useCarried } from './carried';
 import { copyPng, getSetting, pickFile, printPage, saveFile, setSetting } from '../platform/io';
 
 /** Save a file; what to say when the user called the save off (nothing when it was saved). */
@@ -47,17 +48,15 @@ export function ExportPanel() {
       live = false;
     };
   }, [board]);
-  const whole = inlined?.from === board ? inlined.doc : board;
+  const boardInlined = inlined?.from === board ? inlined.doc : board;
   // Until the pictures are in, a picture made now would leave them out.
   const picturesReady = inlined?.from === board || !board.nodes.some((n) => n.type === 'image' && n.src.startsWith('asset:'));
   // Pictures that could not be read from the board's folder (a file gone missing).
-  const missing = picturesReady ? whole.nodes.filter((n) => n.type === 'image' && n.src.startsWith('asset:')).length : 0;
-  // Pictures of a shared project: drawn as their placeholders, the export not reading them yet.
-  const shared = whole.nodes.filter((n) => n.type === 'image' && isSharedSrc(n.src)).length;
+  const missing = picturesReady ? boardInlined.nodes.filter((n) => n.type === 'image' && n.src.startsWith('asset:')).length : 0;
   // The whole project at once: every board of it, in the order of its tabs.
   const tabs = useProjectTabs();
   const others = useStore((s) => s.others);
-  const project = board.meta.project?.trim() ?? '';
+  const project = useStore((s) => s.doc.meta.project?.trim() ?? '');
   const [scopeState, setScopeState] = useState<'board' | 'project'>(() => (getSetting('exportScope') === 'project' ? 'project' : 'board'));
   const all = scopeState === 'project' && tabs.length > 1;
   const setScope = (v: 'board' | 'project') => {
@@ -68,7 +67,10 @@ export function ExportPanel() {
   // An older state on screen exports under its own name or time.
   const version = useStore((s) => (s.viewing ? labelOf(s.viewing.entry) : undefined));
   const [loaded, setLoaded] = useState<{ order: string; docs: Doc[] }>({ order: '', docs: [] });
-  const boards = loaded.docs;
+  const pictures = useStore((s) => s.collab?.pictures ?? null);
+  const carried = useCarried(all ? loaded.docs : [boardInlined], pictures);
+  const boards = useMemo(() => loaded.docs.map((d) => withPictures(d, carried)), [loaded, carried]);
+  const whole = useMemo(() => withPictures(boardInlined, carried), [boardInlined, carried]);
   useEffect(() => {
     if (!all) return;
     let live = true;
@@ -141,6 +143,20 @@ export function ExportPanel() {
       付箋（コメント）も書き出す
     </label>
   );
+  const absent = (all ? boards : [mode === 'data' ? whole : doc]).flatMap((d) => d.nodes.flatMap((n) => pictureOf(n) ?? []));
+  const lost = new Map(absent.flatMap((name) => (carried.lost.has(name) ? [[name, carried.lost.get(name)!]] : [])));
+  const carrying = !!pictures && absent.some((name) => !lost.has(name));
+  const lacking = absent.length ? `画像 ${absent.length} 枚は入っていません。` : '';
+  const pictureNote = carrying ? (
+    <p className="hint">画像を読み込み中…</p>
+  ) : (
+    lacking && (
+      <p className="error">
+        共有中の案件の画像 {absent.length} 枚を取得できていません{lost.size > 0 && `（${lostWhy({ srcs: carried.srcs, lost })}）`}。{mode === 'data' ? 'keito ファイルには、その画像を除いて保存します。' : 'その場所は枠だけになります。'}
+      </p>
+    )
+  );
+  const standaloneBoard = (d: Doc): Doc => (pictures ? { ...withCarried(d, carried), revisions: undefined } : d);
   const [scale, setScale] = useState(2);
   const [msg, setMsg] = useState('');
 
@@ -256,7 +272,8 @@ export function ExportPanel() {
               <>
                 <h4>keito ファイルをまとめて</h4>
                 <p className="hint">案件のボードすべてを、画像込みの .keito.json で 1 つの ZIP に。バックアップや受け渡しに。</p>
-                <button className="primary wide" onClick={run(async () => download(`${pack}_keito.zip`, await zipFiles(boards.map((d) => ({ name: `${safeName(d.meta.title)}.keito.json`, data: JSON.stringify(d, null, 2) })))), 'ZIP を保存しました。')}>
+                {pictureNote}
+                <button className="primary wide" disabled={carrying} onClick={run(async () => download(`${pack}_keito.zip`, await zipFiles(boards.map((d) => ({ name: `${safeName(d.meta.title)}.keito.json`, data: JSON.stringify(standaloneBoard(d), null, 2) })))), `ZIP を保存しました。${lacking}`)}>
                   keito ファイルをまとめて保存（ZIP）
                 </button>
                 <h4>YAML をまとめて</h4>
@@ -281,10 +298,11 @@ export function ExportPanel() {
                   </select>
                 </label>
                 <p className="hint">ボードごとに 1 枚、それを 1 つの ZIP にします。</p>
-                <button className="primary wide" onClick={run(async () => download(`${pack}_PNG.zip`, await zipFiles(await Promise.all(images.map(async (x) => ({ name: `${safeName(x.doc.meta.title)}.png`, data: await toPng(x.image, scale) }))))), 'ZIP を保存しました。')}>
+                {pictureNote}
+                <button className="primary wide" disabled={carrying} onClick={run(async () => download(`${pack}_PNG.zip`, await zipFiles(await Promise.all(images.map(async (x) => ({ name: `${safeName(x.doc.meta.title)}.png`, data: await toPng(x.image, scale) }))))), `ZIP を保存しました。${lacking}`)}>
                   PNG をまとめて保存（ZIP）
                 </button>
-                <button className="wide" onClick={run(async () => download(`${pack}_SVG.zip`, await zipFiles(images.map((x) => ({ name: `${safeName(x.doc.meta.title)}.svg`, data: x.image.svg })))), 'ZIP を保存しました。')}>
+                <button className="wide" disabled={carrying} onClick={run(async () => download(`${pack}_SVG.zip`, await zipFiles(images.map((x) => ({ name: `${safeName(x.doc.meta.title)}.svg`, data: x.image.svg })))), `ZIP を保存しました。${lacking}`)}>
                   SVG をまとめて保存（ZIP）
                 </button>
               </>
@@ -326,7 +344,8 @@ export function ExportPanel() {
               <>
                 <h4>keito ファイル（.keito.json）</h4>
                 <p className="hint">画像も含めたボードまるごと。ほかの PC の keito で「ファイルを開く」と元どおりに編集できます。バックアップや受け渡しに。</p>
-                <button className="primary wide" onClick={run(() => saveBoardFile(), 'keito ファイルを保存しました。')}>
+                {pictureNote}
+                <button className="primary wide" disabled={carrying} onClick={run(() => saveBoardFile(standaloneBoard(whole)), `keito ファイルを保存しました。${lacking}`)}>
                   keito ファイルを保存
                 </button>
                 <h4>YAML（.yaml）</h4>
@@ -365,9 +384,14 @@ export function ExportPanel() {
                 <p className="hint">
                   何も書かれていない列（URL や備考など）は出しません。長いリストは自動で改ページされ、見出し行が各ページに付きます。見出しの右には案件名と今日の日付（履歴の版を開いているときはその版の名前か日時）が入ります。
                 </p>
+                {pictureNote}
                 <button
                   className="primary wide"
-                  onClick={run(() => (all ? printPage(bookletHtml(project, parts, paper), pack, paper) : printPage(pdfHtml(drawn(doc), { paper, version, tables: chosen }), name, paper)), '')}
+                  disabled={carrying}
+                  onClick={run(async () => {
+                    const said = await (all ? printPage(bookletHtml(project, parts, paper), pack, paper) : printPage(pdfHtml(drawn(doc), { paper, version, tables: chosen }), name, paper));
+                    return said && `${said}${lacking}`;
+                  }, '')}
                 >
                   {all ? `${boards.length} 枚まとめて PDF にする（${paper} 横）` : `PDF にする（${paper} 横）`}
                 </button>
@@ -391,10 +415,10 @@ export function ExportPanel() {
                 {pngScale(image, scale) < scale && <p className="hint">図が大きいため、{Math.floor(pngScale(image, scale) * 10) / 10}x で書き出します（ブラウザで作れる画像の大きさの上限）。</p>}
                 {!picturesReady && <p className="hint">画像を読み込み中…</p>}
                 {missing > 0 && <p className="error">画像 {missing} 枚がボードのフォルダから読めず、書き出しに入りません。</p>}
-                {shared > 0 && <p className="error">共有中の案件の画像 {shared} 枚は、まだ書き出しに入りません。</p>}
-                <button className="wide" disabled={!picturesReady} onClick={run(async () => download(`${name}.png`, await toPng(image, scale)), 'PNG を保存しました。')}>PNG を保存</button>
-                <button className="wide" disabled={!picturesReady} onClick={run(() => copyPng(toPng(image, scale)), 'クリップボードにコピーしました。スライドにそのまま貼れます。')}>PNG をコピー</button>
-                <button className="wide" disabled={!picturesReady} onClick={run(() => download(`${name}.svg`, image.svg, 'image/svg+xml'), 'SVG を保存しました。')}>SVG を保存</button>
+                {pictureNote}
+                <button className="wide" disabled={!picturesReady || carrying} onClick={run(async () => download(`${name}.png`, await toPng(image, scale)), `PNG を保存しました。${lacking}`)}>PNG を保存</button>
+                <button className="wide" disabled={!picturesReady || carrying} onClick={run(() => copyPng(toPng(image, scale)), `クリップボードにコピーしました。スライドにそのまま貼れます。${lacking}`)}>PNG をコピー</button>
+                <button className="wide" disabled={!picturesReady || carrying} onClick={run(() => download(`${name}.svg`, image.svg, 'image/svg+xml'), `SVG を保存しました。${lacking}`)}>SVG を保存</button>
               </>
             )}
             {msg && <p className="info">{msg}</p>}

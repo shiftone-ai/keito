@@ -43,6 +43,35 @@ export async function carryPictures(nodes: Node[], pictures: SharedPictures, pla
   return carried;
 }
 
+export function followPictures(names: readonly string[], pictures: SharedPictures, hear: (name: string, got: { src: string } | { lost: string }) => void): () => void {
+  let live = true;
+  const stops = names.map((name) => {
+    let had = false;
+    const read = async (): Promise<void> => {
+      try {
+        const src = await toDataUrl(await pictures.read(name));
+        had = true;
+        if (live) hear(name, { src });
+      } catch (e) {
+        if (live) hear(name, { lost: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    const stop = pictures.watch(name, () => void (!had && pictures.view(name).url && read()));
+    void read();
+    return stop;
+  });
+  return () => {
+    live = false;
+    stops.forEach((stop) => stop());
+  };
+}
+
+export function withPictures<T extends Drawing>(drawing: T, { srcs }: Pick<Carried, 'srcs'>): T {
+  const srcOf = (n: Node): string | undefined => srcs.get(pictureOf(n) ?? '');
+  if (!drawing.nodes.some(srcOf)) return drawing;
+  return { ...drawing, nodes: drawing.nodes.map((n) => (srcOf(n) ? ({ ...n, src: srcOf(n) } as Node) : n)) };
+}
+
 /** A drawing with its pictures as carried out of their project, without those that were not, nor the lines joined to them. */
 export function withCarried<T extends Drawing>(drawing: T, { srcs }: Carried): T {
   const nodes = drawing.nodes.flatMap((n) => {
