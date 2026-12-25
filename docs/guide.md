@@ -91,6 +91,24 @@ npm run keito -- restore 系統図 3 / name 系統図 先方提出   # 履歴の
 - ボードのフォルダは `--dir`、環境変数 `KEITO_BOARDS`、`~/.config/keito/config.json` の `"boards"` の順に探し、どれもなければ keito の `boards/` です。
 - **Claude Code**: リポジトリに使い方（`.claude/skills/keito/SKILL.md`）を入れてあるので、keito のフォルダで「この系統図に PC をもう 1 台足して」のように頼めば、Claude Code が CLI で読み書きします。API キーは要りません。
 
+### 共有案件をコマンドラインから使う（試験中）
+
+共有案件のボードは、参加リンクを環境変数 `KEITO_SHARED_LINK` に入れ、`shared` を付けたコマンドで読み書きします。
+
+```bash
+export KEITO_SHARED_LINK='<参加リンク>'
+npm run -s keito -- shared boards             # 案件名・権限・ボードの一覧
+npm run -s keito -- shared show <ボード id>    # ボードの内容（機材・ポート・線の id もここで確かめる）
+echo '{"type":"changeDevice","board":"<ボード id>","device":"<機材 id>","set":{"ip":"10.0.0.5"}}' | npm run -s keito -- shared edit
+npm run -s keito -- shared help               # 操作の一覧と書き方
+```
+
+- できるのは、機材・ポート・線の追加・変更・削除と、機材をほかのボードの機材とつなぐ・外す、動作ホストの指定、すべてのボードからの削除です。閲覧の招待では、`boards` と `show` だけを使えます。
+- 指定した項目だけを変えます。画面で同時に行ったほかの項目の変更は残ります。画面の ⌘Z では、コマンドラインの変更は戻りません。
+- 結果は JSON で出ます。共同編集サーバーに保存されると `"ok": true`（終了コード 0）、できなかったときは `"ok": false` と理由の `reason`（終了コード 1）です。使い方の誤りは終了コード 2 です。
+- `reason` が `no-answer`（応答がない）か `failed`（サーバーが処理できない）のときは、結果の `op` を `--op` に渡して同じ操作を送り直します。すでに保存されていても、二重には変更しません。
+- 参加リンクには招待の token が入っています。共有する場所やスクリプトに書かないでください。
+
 ## 操作
 
 | 操作 | キー |
