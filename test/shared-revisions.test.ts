@@ -87,8 +87,8 @@ const board = () => seed.board.id;
 const kept = (): Revision[] => store.revisions(seed.id, board());
 const xOf = (r: Revision): number | undefined => store.revision(seed.id, board(), r.id)?.nodes.find((n) => n.id === seed.shape.id)?.x;
 
-async function asked(project: string, of: string, secret: string, id?: string, name?: string) {
-  const res = await fetch(revisionAddress(url(), project, of, id), { headers: { Authorization: `Bearer ${secret}` }, ...(name === undefined ? {} : { method: 'POST', body: JSON.stringify({ name }) }) });
+async function asked(project: string, of: string, secret: string | null, id?: string, name?: string) {
+  const res = await fetch(revisionAddress(url(), project, of, id), { headers: secret === null ? {} : { Authorization: `Bearer ${secret}` }, ...(name === undefined ? {} : { method: 'POST', body: JSON.stringify({ name }) }) });
   return { status: res.status, ...((await res.json()) as { reason?: string; revisions?: Revision[]; revision?: Revision; drawing?: Doc }) };
 }
 
@@ -217,6 +217,18 @@ describe("the history of a shared project's board", () => {
     store.revokeGrant(store.grantOf(token)!);
     expect(await asked(seed.id, board(), token, undefined, '取り消し後')).toEqual({ status: 403, ok: false, reason: 'revoked' });
     expect(kept()).toHaveLength(1);
+  });
+
+  it('is neither read nor named without an invite or with a secret of none, nor by an editor once the project is deleted', async () => {
+    const { revision } = await asked(seed.id, board(), token, undefined, '提出');
+    const every = (secret: string | null) => Promise.all([asked(seed.id, board(), secret), asked(seed.id, board(), secret, revision!.id), asked(seed.id, board(), secret, undefined, '確定')]);
+    const refused = (reason: string) => Array(3).fill({ status: 403, ok: false, reason });
+    expect(await every(null)).toEqual(refused('no-access'));
+    expect(await every('not-an-invite')).toEqual(refused('no-access'));
+
+    store.deleteProject(seed.id);
+    expect(await every(token)).toEqual(refused('deleted'));
+    expect(kept().map((r) => r.name)).toEqual(['提出']);
   });
 
   it('tells whoever names a state that it was not stored, and keeps a pause once it can be, the edits stored all the same', async () => {

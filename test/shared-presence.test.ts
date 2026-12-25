@@ -92,6 +92,29 @@ describe('presence in a shared project', () => {
     expect(personal(b.s())).toEqual(mine);
   });
 
+  it('takes the pointer and the selection of a page off the others as it opens an old state, and tells what is selected again once back', async () => {
+    const [a, b] = [await person(), await person()];
+    const { id } = seed.shape;
+    a.s().collab!.introduce({ name: 'あかね', color: COLORS[2] });
+    a.s().nameState('提出');
+    const states = () => a.s().collab!.revisions!.list;
+    await until(() => states().length > 0, 5_000, 'the state to be listed');
+    a.s().select([id]);
+    a.s().collab!.point({ x: 12, y: 34 });
+    await until(() => !!b.peer('あかね')?.pointer && !!b.peer('あかね')?.selection.length, 5_000, 'the pointer and the selection to reach b');
+
+    a.s().viewRevision(states()[0].id);
+    await until(() => !!a.s().viewing, 5_000, 'the old state to be shown');
+    await until(() => !b.peer('あかね')?.pointer && !b.peer('あかね')?.selection.length, 5_000, 'the pointer and the selection to leave b');
+    expect(b.peer('あかね')).toMatchObject({ board: seed.board.id, pointer: null, selection: [] });
+
+    a.s().exitRevision();
+    a.s().select([id]);
+    a.s().collab!.point({ x: 56, y: 78 });
+    await until(() => b.peer('あかね')?.pointer?.x === 56, 5_000, 'the pointer to be back on b');
+    expect(b.peer('あかね')).toMatchObject({ pointer: { x: 56, y: 78 }, selection: [id] });
+  });
+
   it('shows a drag to the others as it goes, and writes it to the project once, where it is let go', async () => {
     const a = await person();
     const b = await person();

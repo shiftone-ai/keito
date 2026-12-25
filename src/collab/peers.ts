@@ -48,7 +48,9 @@ export function followPeers(presence: SharedPresence, host: Pick<Host, 'get' | '
   show();
   const unlisten = presence.listen(show);
   const unwatch = host.watch((s, prev) => {
-    if (s.selection !== prev.selection) presence.share({ selection: selectionOf(s) });
+    const turned = !!s.viewing !== !!prev.viewing;
+    if (turned && s.viewing) presence.share({ pointer: null });
+    if (turned || s.selection !== prev.selection) presence.share({ selection: selectionOf(s) });
     if (s.editing !== prev.editing) presence.share({ editing: editing(s) });
   });
 
@@ -58,9 +60,9 @@ export function followPeers(presence: SharedPresence, host: Pick<Host, 'get' | '
       operation = NO_OPERATION;
       presence.share({ board, pointer: null, selection: [], editing: [], moving: [] });
     },
-    /** The pointer is at `at` on the board on screen; null: off it. */
+    /** The pointer is at `at` on the board on screen; null: off it. While an old state is on screen, only leaving is told. */
     point(at: Pt | null): void {
-      if (host.get().viewing) return;
+      if (at && host.get().viewing) return;
       presence.share({ pointer: at && { x: Math.round(at.x), y: Math.round(at.y) } });
     },
     /** Show this device's user as `me` from now on, here and in every shared project opened on this device. */
