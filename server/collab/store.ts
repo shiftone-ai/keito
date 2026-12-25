@@ -61,6 +61,13 @@ export interface CollabStore {
   commit<R extends string>(project: string, op: string, update: Uint8Array, refusal?: () => R | null): 'stored' | 'known' | 'mismatch' | 'deleted' | R;
 
   /**
+   * Store once the edit `make` makes for a command, as `commit` does an edit: here the op id is tied
+   * to `command`, what was asked, since the edit made for it differs each time. `make` is run in one
+   * with the write, and only for an op id not stored before; when it throws, nothing is stored.
+   */
+  command<R extends string>(project: string, op: string, command: string, make: () => Uint8Array, refusal: () => R | null): 'stored' | 'known' | 'mismatch' | 'deleted' | R;
+
+  /**
    * Replace the stored edits with the whole state they were applied to. `state` must hold every
    * edit stored so far: it is taken from the server's document, to which each edit is applied
    * right after it is stored, with nothing run in between.

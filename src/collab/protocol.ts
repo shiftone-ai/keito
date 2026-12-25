@@ -116,6 +116,16 @@ export function readCredential(text: string): Credential | null {
   return typeof v?.token === 'string' && typeof v.schema === 'number' ? { token: v.token, schema: v.schema } : null;
 }
 
+/** An address of the collaboration server over HTTP, on the port it takes connections on (ws:// as http://, wss:// as https://). */
+export function httpAddress(server: string, ...path: string[]): string {
+  const url = new URL(server);
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+  url.pathname = [url.pathname.replace(/\/$/, ''), ...path.map(encodeURIComponent)].join('/');
+  url.search = '';
+  url.hash = '';
+  return url.href;
+}
+
 export const writeArrival = (name: string): string => JSON.stringify({ type: 'picture', name });
 
 /** The name of the picture a message from the server says it now keeps, or null for any other message. */

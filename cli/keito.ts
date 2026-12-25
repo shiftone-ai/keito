@@ -23,6 +23,7 @@ import { randomId } from '../src/model/ids';
 import { registerSignals } from '../src/model/signals';
 import { type Doc, type Revision, emptyMeta } from '../src/model/types';
 import { updateWorkbook, workbook } from '../src/export/xlsx';
+import { shared } from './shared';
 
 const HELP = `keito — 系統図ボードをコマンドラインから読み書きする
 
@@ -44,6 +45,7 @@ const HELP = `keito — 系統図ボードをコマンドラインから読み�
   name <ボード> <名前>            今の状態に名前を付けて履歴に残す（自動で消えなくなる）
   url <ボード>                    画面で開く URL（このフォルダを開いている開発サーバーのもの）
   guide                          YAML の書式（AI に渡す用）
+  shared <コマンド>               共有案件を読み書きする（keito shared help）
 
 <ボード> は id、フォルダ名、またはタイトルの一部。
 ボードのフォルダ: --dir、環境変数 KEITO_BOARDS、~/.config/keito/config.json の "boards"、keito の boards/ の順に探します。
@@ -382,6 +384,9 @@ async function main(): Promise<void> {
       commit({ ...doc, revisions: history }, serial);
       return void console.log(`「${name}」として残しました`);
     }
+
+    case 'shared':
+      return void (process.exitCode = await shared(args, option('--op'), input));
 
     case 'url': {
       const info = find(args[0]);

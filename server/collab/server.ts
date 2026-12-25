@@ -3,6 +3,7 @@ import { messageYjsSyncStep1 } from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { type Answer, type LetGo, type Role, readCommit, readCredential, writeAccess, writeAnswer, writeArrival, writeLetGo } from '../../src/collab/protocol';
 import { type Denial, authenticate, authorize } from './access';
+import { commandRoutes } from './commandRoutes';
 import { pictureRoutes } from './pictureRoutes';
 import type { PictureStore } from './pictureStore';
 import { pictureSweep } from './pictureSweep';
@@ -60,7 +61,8 @@ function watchAccess(hocuspocus: Hocuspocus, store: CollabStore): () => void {
  * is not revoked and the project not deleted, and only a client of the project's schema. Edits reach
  * the project only as commits of an editor (see src/collab/protocol.ts), answered once stored. A
  * client whose invite is revoked, or whose project is deleted, while connected is let go (see
- * watchAccess). The projects' pictures are sent and fetched over HTTP on the same port (see
+ * watchAccess). The command line reads projects and edits them by commands over HTTP on the same port
+ * (see commandRoutes.ts). The projects' pictures are sent and fetched there too (see
  * pictureRoutes.ts), kept in `pictures`; the clients of a project are told of each new one. A picture
  * no board has used for `keepUnusedMs` is taken off (see pictureSweep.ts).
  */
@@ -69,6 +71,7 @@ export function collabServer(store: CollabStore, options: { port: number; addres
   let unsweep = (): void => {};
   const sweep = pictureSweep(store, options.pictures, options.keepUnusedMs);
   const answerPictures = pictureRoutes(store, options.pictures, (project, name) => server.hocuspocus.documents.get(project)?.broadcastStateless(writeArrival(name)));
+  const answerCommands = commandRoutes(store, () => server.hocuspocus);
   const server: Server = new Server({
     port: options.port,
     address: options.address,
@@ -148,7 +151,7 @@ export function collabServer(store: CollabStore, options: { port: number; addres
 
     async onRequest({ request, response }) {
       // Rejected with nothing once answered: Hocuspocus answers every request it is handed back with a welcome.
-      if (await answerPictures(request, response)) throw null;
+      if ((await answerPictures(request, response)) || (await answerCommands(request, response))) throw null;
     },
 
     async onDestroy() {
