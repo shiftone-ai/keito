@@ -129,6 +129,8 @@ export function localSaving(host: SavingHost): LocalSaving {
 
   function enterConflict(kind: 'conflict' | 'gone'): void {
     clearTimeout(timer);
+    const { deleting, doc } = host.get();
+    if (deleting === doc.id) return;
     host.set({ saving: kind });
   }
 

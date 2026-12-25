@@ -106,6 +106,106 @@ async function direct() {
 
 const at = (n: Doc['nodes'][number] | undefined) => n && { x: n.x, y: n.y };
 
+describe('text being typed on a board of this machine while a shared project opens', () => {
+  /** The project connected, and held back only by the conversion of the text typed as the board's title; `convert` ends it. */
+  async function opening() {
+    const { createEditSession } = await import('../src/model/store');
+    const session = createEditSession();
+    sessions.push(session);
+    const { backend, box } = versionedDisk([blank('local'), blank('other')]);
+    await session.boot(backend);
+    const s = () => session.useStore.getState();
+    let convert = () => {};
+    let converting: Promise<void> | null = new Promise((resolve) => {
+      convert = () => { converting = null; resolve(); };
+    });
+    const asked = vi.fn(() => converting);
+    let held = true;
+    const commit = vi.fn(() => {
+      if (held) s().mutate((d) => ({ ...d, meta: { ...d.meta, title: 'typed' } }));
+      held = false;
+    });
+    session.attachTyping({ converting: asked, commit });
+    const opened = session.openCollab({ server: server.url, project: seed.id, token });
+    await Promise.race([opened, until(() => asked.mock.calls.length > 0)]);
+    return { backend, box, s, commit, opened, convert: () => convert() };
+  }
+
+  it('is saved to the board left, once its conversion ends', async () => {
+    const { box, s, opened, convert } = await opening();
+    expect(s().doc.id).toBe('local');
+    convert();
+    expect(await opened).toBe(true);
+    expect(s().collab?.project).toBe(seed.id);
+    expect(box.kept.get('local')?.doc.meta.title).toBe('typed');
+  });
+
+  it.each([
+    ['is being deleted', 200, 0],
+    ['is deleted and the next one is loading', 0, 200],
+  ])('opens a project whose board has the id of the one on screen, while that one %s', async (_when, removal, delay) => {
+    const { createEditSession } = await import('../src/model/store');
+    const session = createEditSession();
+    sessions.push(session);
+    const { backend, box } = versionedDisk([blank(seed.board.id), blank('other')]);
+    await session.boot(backend);
+    const s = () => session.useStore.getState();
+    expect(s().doc.id).toBe(seed.board.id);
+    const remove = backend.remove;
+    vi.spyOn(backend, 'remove').mockImplementation(async (id) => {
+      await new Promise((done) => setTimeout(done, removal));
+      await remove(id);
+    });
+    s().deleteBoard(seed.board.id);
+    box.delay = delay;
+    expect(await session.openCollab({ server: server.url, project: seed.id, token })).toBe(true);
+    await until(() => !box.kept.has(seed.board.id));
+    await new Promise((done) => setTimeout(done, 300));
+    expect(s().collab?.project).toBe(seed.id);
+    expect(s().deleting).toBeNull();
+  });
+
+  it('is not committed for a project given up by going back to the board on screen during the conversion', async () => {
+    const { s, commit, opened, convert } = await opening();
+    s().openBoard('local');
+    convert();
+    expect(await opened).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
+    expect(s()).toMatchObject({ collab: null, doc: { id: 'local' } });
+  });
+
+  it('is saved to the board left, the project given up, once another board is chosen during the conversion', async () => {
+    const { box, s, opened, convert } = await opening();
+    box.delay = 50;
+    s().openBoard('other');
+    convert();
+    expect(await opened).toBe(false);
+    await until(() => s().doc.id === 'other');
+    expect(s().collab).toBeNull();
+    expect(box.kept.get('local')?.doc.meta.title).toBe('typed');
+  });
+
+  it('keeps the board on screen if it could not be saved and the user keeps it', async () => {
+    const { backend, s, opened, convert } = await opening();
+    vi.spyOn(backend, 'save').mockRejectedValueOnce(new Error('store unavailable'));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    convert();
+    expect(await opened).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(s().doc).toMatchObject({ id: 'local', meta: { title: 'typed' } });
+  });
+
+  it('keeps the board on screen if it conflicts with a write elsewhere', async () => {
+    const { box, s, opened, convert } = await opening();
+    const local = box.kept.get('local')!;
+    box.kept.set('local', { ...local, serial: local.serial + 1 });
+    convert();
+    expect(await opened).toBe(false);
+    expect(s().saving).toBe('conflict');
+    expect(s().doc).toMatchObject({ id: 'local', meta: { title: 'typed' } });
+  });
+});
+
 describe('a shared project', () => {
   it('moves a shape for both editors, says saved only once stored, and keeps it through a killed server', async () => {
     const a = await editor();
@@ -169,6 +269,21 @@ describe('a shared project', () => {
     expect(session.useStore.getState().collab).toBeNull();
     expect(session.useStore.getState().doc.id).toBe('local');
     expect(told).toHaveBeenCalledWith(expect.stringMatching(/共同編集先に接続できません/));
+  });
+
+  it('is not put on screen over a board chosen while it was being connected', async () => {
+    const { createEditSession } = await import('../src/model/store');
+    const session = createEditSession();
+    sessions.push(session);
+    const { backend, box } = versionedDisk([blank('local'), blank('other')]);
+    await session.boot(backend);
+    const s = () => session.useStore.getState();
+    const opened = session.openCollab({ server: server.url, project: seed.id, token });
+    box.delay = 1000;
+    s().openBoard('other');
+    expect(await opened).toBe(false);
+    await until(() => s().doc.id === 'other');
+    expect(s().collab).toBeNull();
   });
 
   it('stores an edit sent again under the same op id once', () => {

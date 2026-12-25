@@ -8,7 +8,7 @@ import { ScreenPictures } from './canvas/ScreenPictures';
 import { isCatcher, isField, onControl, overBoard } from './ui/keys';
 import { hasText } from './model/types';
 import { copyText, getSetting, setSetting } from './platform/io';
-import { copySelection, duplicateSelection, pasteClipboard, saveNow, shownDoc, useStore } from './model/store';
+import { beingDeleted, copySelection, duplicateSelection, pasteClipboard, saveNow, shownDoc, useStore } from './model/store';
 import { ExportPanel } from './ui/ExportPanel';
 import { BoardsPanel } from './ui/Boards';
 import { BoardTabs } from './ui/BoardTabs';
@@ -246,6 +246,7 @@ export function App() {
   // A board with no lists (a sequence or free board) keeps no lists panel, even if it was left open.
   const hasLists = useStore((s) => kindOf(shownDoc(s)).lists.length > 0);
   const ready = useStore((s) => s.ready);
+  const deleting = useStore(beingDeleted);
   const [side, growSide] = usePaneSize('inspectorWidth', 270, 220, () => Math.max(220, window.innerWidth - 420));
   const [lists, growLists] = usePaneSize('listsHeight', 260, 110, () => Math.max(110, window.innerHeight - 220));
   useHotkeys();
@@ -255,7 +256,7 @@ export function App() {
       <TopBar />
       <BoardTabs />
       {/* With the lists open below, the library and the comments stop above them. */}
-      <div className={`main${docks.lists && hasLists ? ' with-lists' : ''}`}>
+      <div className={`main${docks.lists && hasLists ? ' with-lists' : ''}`} inert={deleting}>
         <Toolbar />
         <div className="stage">
           <RevisionBanner />

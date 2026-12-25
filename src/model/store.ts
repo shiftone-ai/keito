@@ -159,6 +159,8 @@ export interface State {
   saving: 'saved' | 'saving' | 'error' | 'conflict' | 'gone';
   /** An older state of the board on screen in its place, only to be looked at, and where the board itself was looked at before. */
   viewing: { entry: Revision; doc: Doc; view: View } | null;
+  /** The id of the board on screen once it is being deleted: it takes no edit until the next one is shown. */
+  deleting: string | null;
   /** Why the last write failed, while `saving` is 'error'. */
   saveError: string | null;
   /** A short word on what was just done (what a delete took with it …), shown for a moment. */
@@ -367,6 +369,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       mode: 'local',
       saving: 'saved',
       viewing: null,
+      deleting: null,
       saveError: null,
       notice: null,
       collab: null,
@@ -382,7 +385,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       setDoc: (doc, record = true, moved) => {
         // An earlier state on screen is for looking at: an edit there would be lost, or restored
         // along with it unseen.
-        if (get().viewing) return;
+        if (get().viewing || beingDeleted(get())) return;
         target.edits.edit(doc, record, moved);
       },
       mutate: (fn, record = true) => get().setDoc(fn(get().doc), record),
@@ -406,13 +409,13 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       },
       // The steps are the board's, not the older state's on screen.
       undo: () => {
-        if (get().viewing) return;
+        if (get().viewing || beingDeleted(get())) return;
         commitOperation();
         target.edits.undo();
         target.local?.reconcile();
       },
       redo: () => {
-        if (get().viewing) return;
+        if (get().viewing || beingDeleted(get())) return;
         commitOperation();
         target.edits.redo();
         target.local?.reconcile();
@@ -422,7 +425,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       setTool: (tool) => void (takes(tool) && set({ tool, placing: null })),
       setView: (view) => set({ view }),
       setEditing: (editing) => {
-        if (editing && !takes('typing')) return;
+        if (editing && (beingDeleted(get()) || !takes('typing'))) return;
         const typed = !!get().editing;
         set({ editing });
         // What came from the other boards during the typing was left waiting.
@@ -447,7 +450,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       openBoard: (id) => {
         // Not a no-op: a load still under way would put another board over this one, which a quick
         // click back to its tab no longer wants.
-        if (id === get().doc.id) return void (loading = undefined);
+        if (id === get().doc.id) {
+          if (!beingDeleted(get())) loading = undefined;
+          return;
+        }
         // Not started over: a new request supersedes the load under way, so a key held down would
         // keep the board from opening.
         if (id === loading?.id) return;
@@ -457,8 +463,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       newBoard: (doc = emptyDoc()) => void run(async (b, current) => {
         const request = { id: doc.id };
         loading = request;
+        const superseded = () => !current() || loading !== request;
         try {
-          if (!(await leave()) || !current() || loading !== request) return;
+          if (!(await leave()) || superseded()) return;
           const left = get().doc;
           // A file opened from elsewhere may carry its pictures inline; give them a home in the board's folder.
           // History belongs to the board it was recorded on; a copy or an opened file starts without one.
@@ -467,17 +474,17 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
           // An id already taken in the storage (a board made meanwhile elsewhere, not yet in the list) is
           // never written over: the new board takes another.
           const taken = BOARD_ID.test(doc.id) && !!(await b.load(doc.id).catch(() => null));
-          if (!current() || loading !== request) return;
+          if (superseded()) return;
           const id = BOARD_ID.test(doc.id) && !taken ? doc.id : randomId();
           request.id = id;
           const next = await externalize(readBoard({ ...doc, id, revisions: undefined }) ?? { ...doc, id, revisions: undefined }, b);
-          if (!current() || loading !== request) return;
+          if (superseded()) return;
           // Edited while the new one was made ready: that goes out first.
-          if (target.local && get().doc !== left && (!(await leave()) || !current() || loading !== request)) return;
+          if (target.local && !(await leaveWithTyping(superseded, left))) return;
           show(next);
           await save.persist(next);
         } finally {
-          if (loading === request) loading = undefined;
+          endLoad(request);
         }
       }),
       nameState: (name) => void inStore((b, current) => naming(current, async () => {
@@ -680,6 +687,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       deleteSharedDevice: (nodeId) => (target.devices ? void target.devices.remove(nodeId) : refuse()),
       openAt: (boardId, nodeId) => {
         if (loading && boardId === loading.id && boardId !== get().doc.id) return void (loading.node = nodeId);
+        if (boardId === get().doc.id && beingDeleted(get())) return;
         loading = undefined;
         // A shared project's board is put on screen at once (see collab/tabs.ts).
         if (boardId === get().doc.id || (!target.local && target.boards.open(boardId))) return showAt(nodeId);
@@ -744,35 +752,75 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** Delete a board of this machine's store; the one on screen gives way to the first that can be read, or a new one. */
   function removeLocal(id: string): boolean {
+    const onScreen = () => !!target.local && id === useStore.getState().doc.id;
+    const lock = () => {
+      if (onScreen()) set({ deleting: id, editing: null });
+    };
     void run(async (b) => {
-      if (id === useStore.getState().doc.id) save.cancel();
-      await b.remove(id);
-      if (!active()) return;
-      const boards = await b.list();
-      if (!active()) return;
-      // A deleted fellow of the project is no longer written to when something shared changes.
-      set({ boards, others: useStore.getState().others.filter((d) => d.id !== id) });
-      if (id !== useStore.getState().doc.id) return;
-      const current = scope();
-      const request = { id };
-      loading = request;
+      if (onScreen()) save.cancel();
+      lock();
+      const removal = { id, done: b.remove(id) };
+      removing = removal;
       try {
-        let next: Doc | null = null;
-        for (const info of boards) {
+        await removal.done;
+      } catch (e) {
+        if (useStore.getState().deleting === id) set({ deleting: null });
+        throw e;
+      } finally {
+        if (removing === removal) removing = undefined;
+      }
+      if (!active()) return;
+      lock();
+      if (onScreen()) {
+        removed = id;
+        save.setStored(useStore.getState().doc);
+      }
+      if (loading?.id === id) loading = undefined;
+      try {
+        const boards = await b.list();
+        if (active()) set({ boards });
+      } finally {
+        // A deleted fellow of the project is no longer written to when something shared changes.
+        set((s) => ({ boards: s.boards.filter((x) => x.id !== id), others: s.others.filter((d) => d.id !== id) }));
+        replaceRemoved();
+      }
+    });
+    return true;
+  }
+
+  /** The deletion under way, for leaving its board to wait for. */
+  let removing: { id: string; done: Promise<void> } | undefined;
+  /** The board on screen, once deleted by the user here. */
+  let removed: string | undefined;
+
+  /** Put the first board that can be read, or a new one, in place of the deleted one on screen, unless another is on its way there. */
+  function replaceRemoved(): void {
+    if (!active() || !removed || loading) return;
+    void run(async (b, current) => {
+      const request = { id: '' };
+      loading = request;
+      const superseded = () => !current() || loading !== request;
+      try {
+        for (const info of useStore.getState().boards) {
           request.id = info.id;
-          next = await loadWritten(b, info.id);
-          if (!current() || loading !== request) return;
-          if (next) break;
+          const next = await loadWritten(b, info.id);
+          if (superseded()) return;
+          if (next) return show(next);
         }
-        if (next) return show(next);
-        next = emptyDoc();
+        const next = emptyDoc();
         show(next);
         await save.persist(next);
       } finally {
         if (loading === request) loading = undefined;
       }
     });
-    return true;
+  }
+
+  /** A request to put a board on screen has ended, whether it did or not. */
+  function endLoad(request: typeof loading): void {
+    if (loading !== request) return;
+    loading = undefined;
+    replaceRemoved();
   }
 
   /** Deleted boards that can be put back (none before storage is connected). */
@@ -894,7 +942,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // Only a board that changed since it was opened (or last kept) has anything to keep.
     const changed = () => {
       const { doc, ready, saving } = useStore.getState();
-      return ready && saving !== 'conflict' && !!snapBase && snapBase.id === doc.id && fingerprint(doc) !== fingerprint(snapBase);
+      return ready && !beingDeleted(useStore.getState()) && saving !== 'conflict' && !!snapBase && snapBase.id === doc.id && fingerprint(doc) !== fingerprint(snapBase);
     };
     if (!changed()) return;
     await keepBase(b);
@@ -982,6 +1030,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     generation++;
     shownBoards++;
     loading = undefined;
+    removed = undefined;
     clearTimeout(pushTimer);
     pushTimer = undefined;
     clearTimeout(rereadTimer);
@@ -1006,7 +1055,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     resetSession(doc, shown);
     target = localTarget;
     const back = edits.takeUp(shown);
-    set({ doc: shown, viewing: null, past: back?.past ?? [], future: back?.future ?? [], reloaded: back?.reloaded ?? [], selection: [], editing: null, others: [], placing: null, saving: 'saved', saveError: null, collab: null });
+    set({ doc: shown, viewing: null, deleting: null, past: back?.past ?? [], future: back?.future ?? [], reloaded: back?.reloaded ?? [], selection: [], editing: null, others: [], placing: null, saving: 'saved', saveError: null, collab: null });
     showAddress(doc.id);
     if (back) set({ view: back.view });
     else frame(useStore.getState().fit);
@@ -1036,54 +1085,59 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const b = backend;
     const current = scope();
     if (!b) return false;
-    // Loaded only when a shared project is opened: Yjs and the provider stay out of the app's first load.
-    const { joinProject } = await import('../collab/client');
-    if (!current()) return false;
-    const device = options.device !== undefined ? options.device : b.device !== undefined ? b.device : browserDevice;
-    // Not kept where the project is not (the desktop app): an unsent picture would outlive the edit that placed it.
-    const project = joinProject(join, device, options.pictures !== undefined ? options.pictures : device === null ? null : browserPictures);
+    // Not while starting: no board is on screen yet, only the empty one the page begins with.
+    const starting = !save.stored();
+    const request = starting ? loading : { id: join.project };
+    loading = request;
+    const superseded = () => !current() || (!starting && loading !== request);
     try {
-      await project.ready;
-    } catch (e) {
-      project.close();
-      if (current()) void tell(e instanceof Error ? e.message : String(e));
-      return false;
+      // Loaded only when a shared project is opened: Yjs and the provider stay out of the app's first load.
+      const { joinProject } = await import('../collab/client');
+      if (superseded()) return false;
+      const device = options.device !== undefined ? options.device : b.device !== undefined ? b.device : browserDevice;
+      // Not kept where the project is not (the desktop app): an unsent picture would outlive the edit that placed it.
+      const project = joinProject(join, device, options.pictures !== undefined ? options.pictures : device === null ? null : browserPictures);
+      try {
+        await project.ready;
+      } catch (e) {
+        project.close();
+        if (!superseded()) void tell(e instanceof Error ? e.message : String(e));
+        return false;
+      }
+      if (superseded() || (!starting && !(await leaveWithTyping(superseded)))) {
+        project.close();
+        return false;
+      }
+      const was = useStore.getState();
+      if (!starting) target.edits.keepSteps(was);
+      resetSession(was.doc, was.doc);
+      set({ deleting: null });
+      const shared = sharedTarget(join.project, project, {
+        get: useStore.getState,
+        set,
+        say,
+        refuse,
+        checkpoint,
+        commitOperation,
+        operating: () => !!operation,
+        opened: (view) => {
+          shownBoards++;
+          showAddress(useStore.getState().doc.id);
+          if (view) set({ view });
+          else frame(useStore.getState().fit);
+        },
+        refused: (refusal) => leaveShared(refusalText(refusal)),
+        keepLocally,
+        openLocal: (id) => void openLocal(id),
+        rejoin: () => void rejoin(join),
+        watch: (hear) => useStore.subscribe(hear),
+      });
+      target = shared;
+      shared.start();
+      return true;
+    } finally {
+      if (!starting) endLoad(request);
     }
-    if (!current()) {
-      project.close();
-      return false;
-    }
-    const was = useStore.getState();
-    // Not `leave` while starting: no board is on screen yet, only the empty one the page begins with.
-    if ((save.stored() && !(await leave())) || !current()) {
-      project.close();
-      return false;
-    }
-    if (save.stored()) target.edits.keepSteps(was);
-    resetSession(was.doc, was.doc);
-    const shared = sharedTarget(join.project, project, {
-      get: useStore.getState,
-      set,
-      say,
-      refuse,
-      checkpoint,
-      commitOperation,
-      operating: () => !!operation,
-      opened: (view) => {
-        shownBoards++;
-        showAddress(useStore.getState().doc.id);
-        if (view) set({ view });
-        else frame(useStore.getState().fit);
-      },
-      refused: (refusal) => leaveShared(refusalText(refusal)),
-      keepLocally,
-      openLocal: (id) => void openLocal(id),
-      rejoin: () => void rejoin(join),
-      watch: (hear) => useStore.subscribe(hear),
-    });
-    target = shared;
-    shared.start();
-    return true;
   }
 
   /**
@@ -1138,7 +1192,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    */
   async function rejoin(join: SharedJoin): Promise<void> {
     const current = scope();
-    if (!(await openCollab(storedJoin(join.project) ?? join)) && current()) backToLocal();
+    if (!(await openCollab(storedJoin(join.project) ?? join)) && current() && !loading) backToLocal();
   }
 
   /** Bring a part of the board to the middle of the view, zooming in if it would be too small to read. */
@@ -1220,9 +1274,27 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   const boardLoading = (): string | undefined => loading?.id;
 
   /** Leave the board on screen: its state kept in the history, its changes written (or let go). */
-  function leave(): Promise<boolean> {
+  async function leave(): Promise<boolean> {
     commitOperation();
+    const { doc } = useStore.getState();
+    if (removing?.id === doc.id && doc !== save.stored()) await removing.done.catch(() => {});
+    if (removed === doc.id) return true;
     return target.saving.leave();
+  }
+  /** Leave the board on screen with the text being typed on it, anew for each change since it was as `left`; whether another may take its place now. */
+  async function leaveWithTyping(superseded: () => boolean, left?: Doc): Promise<boolean> {
+    for (;;) {
+      if (useStore.getState().doc !== left) {
+        if (!(await leave()) || superseded()) return false;
+        left = useStore.getState().doc;
+      }
+      if (!target.local) return true;
+      await boardTyping?.converting();
+      if (superseded()) return false;
+      boardTyping?.commit();
+      if (useStore.getState().doc === left) return true;
+      set({ selection: [] });
+    }
   }
   async function beforeLeave(): Promise<void> {
     const b = backend;
@@ -1267,17 +1339,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         return 'shown';
       }
     } finally {
-      if (loading === request) loading = undefined;
+      endLoad(request);
     }
   }
 
   /** A board that could not be read (deleted elsewhere, or its file broken): the list follows, and the user is told. */
   async function reportUnreadable(b: Backend, current: () => boolean): Promise<void> {
+    const replacing = !!removed || !current();
     const boards = await b.list();
     if (!active()) return;
     set({ boards });
-    if (!current()) return;
-    showAddress(useStore.getState().doc.id);
+    if (!current() && !replacing) return;
+    if (!replacing) showAddress(useStore.getState().doc.id);
     void tell('そのボードを開けませんでした（ほかの場所で削除されたか、ファイルが読めない状態です）。');
   }
 
@@ -1310,6 +1383,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
 
   /** What follows in this machine's store from a change on screen. */
   function changed(s: State, prev: State): void {
+    if (beingDeleted(s)) return;
     keepHistory(s, prev);
     stampShared(s, prev);
     followProject(s, prev);
@@ -2038,6 +2112,9 @@ export const { useStore, boot, openCollab, attachTyping, boardLoading, saveNow, 
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;
+
+/** Whether the board on screen is being deleted (see State.deleting). */
+export const beingDeleted = (s: Pick<State, 'doc' | 'deleting'>): boolean => s.deleting === s.doc.id;
 
 /** What the board of a state takes (see Target.takes), without telling the user anything. */
 export const takesIn = (s: Pick<State, 'collab'>): ((what: EditKind) => boolean) => s.collab?.takes ?? takesAll;
