@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import * as Y from 'yjs';
+import type { LostBase } from '../../src/collab/commandRefusal';
 import { type ProjectSeed, SCHEMA, seedProject } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
 import type { Doc, Revision } from '../../src/model/types';
@@ -8,6 +9,9 @@ import { picturesIn } from './usedPictures';
 import type { CollabStore } from './store';
 
 const digest = (of: string | Uint8Array): string => createHash('sha256').update(of).digest('hex');
+const YAML_BASE_MS = 7 * 86_400_000;
+const YAML_BASES_PER_BOARD = 50;
+const yamlToken = (project: string, board: string, id: string): string => `${id}.${digest(JSON.stringify([project, board, id])).slice(0, 16)}`;
 const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'editor');
 
 /**
@@ -15,7 +19,8 @@ const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'edi
  * compacted plus the edits stored since. The op id each edit was committed with is kept with the
  * digest of the edit. A deleted project is marked `deleted_at`, a revoked grant `revoked_at`, and a
  * picture found to be used by no board has a row with when it was found so, `found_at`. A state in a
- * board's history keeps its drawing as JSON, and the names of the pictures the drawing refers to.
+ * board's history keeps its drawing as JSON, and the names of the pictures the drawing refers to. A state YAML
+ * is edited from keeps its drawing as JSON apart from the history: reading a board adds nothing to it.
  */
 export function openSqliteStore(file: string): CollabStore {
   // A write the server waits on is answered within the timeout or fails: the server answers the
@@ -71,6 +76,15 @@ export function openSqliteStore(file: string): CollabStore {
       pictures TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS revisions_of_board ON revisions (project, board, seq);
+    CREATE TABLE IF NOT EXISTS yaml_bases (
+      token TEXT PRIMARY KEY,
+      project TEXT NOT NULL REFERENCES projects(id),
+      board TEXT NOT NULL,
+      read_at TEXT NOT NULL,
+      digest TEXT NOT NULL,
+      drawing TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS yaml_bases_of_board ON yaml_bases (project, board, read_at);
   `);
 
   // CREATE TABLE IF NOT EXISTS leaves a table made before a column was added without it.
@@ -96,6 +110,7 @@ export function openSqliteStore(file: string): CollabStore {
     }
   }
 
+  const oldestYamlBase = (): string => new Date(Date.now() - YAML_BASE_MS).toISOString();
   const now = (): string => new Date().toISOString();
   const isDeleted = (id: string): boolean => !!sql.deletedAt.get(id)?.deleted_at;
   const sql = {
@@ -126,6 +141,11 @@ export function openSqliteStore(file: string): CollabStore {
     addRevision: db.prepare('INSERT INTO revisions (project, board, id, taken_at, name, summary, source, hash, drawing, pictures) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     dropRevision: db.prepare('DELETE FROM revisions WHERE project = ? AND board = ? AND id = ?'),
     nameRevision: db.prepare('UPDATE revisions SET name = ? WHERE project = ? AND id = ?'),
+    yamlBase: db.prepare('SELECT drawing FROM yaml_bases WHERE token = ? AND project = ? AND board = ? AND read_at >= ?'),
+    yamlBaseOf: db.prepare('SELECT token FROM yaml_bases WHERE project = ? AND board = ? AND digest = ?'),
+    putYamlBase: db.prepare('INSERT INTO yaml_bases (token, project, board, read_at, digest, drawing) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET read_at = excluded.read_at'),
+    dropOldYamlBases: db.prepare('DELETE FROM yaml_bases WHERE read_at < ?'),
+    dropMoreYamlBases: db.prepare('DELETE FROM yaml_bases WHERE project = ? AND board = ? AND token NOT IN (SELECT token FROM yaml_bases WHERE project = ? AND board = ? ORDER BY read_at DESC, rowid DESC LIMIT ?)'),
     revisionPictures: db.prepare('SELECT DISTINCT value AS name FROM revisions, json_each(revisions.pictures) WHERE project = ?'),
   };
 
@@ -282,6 +302,24 @@ export function openSqliteStore(file: string): CollabStore {
 
     revisionPictures(project: string): Set<string> {
       return new Set(sql.revisionPictures.all(project).map((r) => String(r.name)));
+    },
+
+    keepYamlBase(project: string, drawing: Doc): string {
+      return inTransaction(() => {
+        sql.dropOldYamlBases.run(oldestYamlBase());
+        const text = JSON.stringify(drawing);
+        const kept = sql.yamlBaseOf.get(project, drawing.id, digest(text));
+        const token = kept ? String(kept.token) : yamlToken(project, drawing.id, randomUUID());
+        sql.putYamlBase.run(token, project, drawing.id, now(), digest(text), text);
+        sql.dropMoreYamlBases.run(project, drawing.id, project, drawing.id, YAML_BASES_PER_BOARD);
+        return token;
+      });
+    },
+
+    yamlBase(project: string, board: string, token: string): Doc | LostBase {
+      const row = sql.yamlBase.get(token, project, board, oldestYamlBase());
+      if (row) return JSON.parse(String(row.drawing)) as Doc;
+      return token === yamlToken(project, board, token.split('.')[0]) ? 'expired-base' : 'unknown-base';
     },
 
     close(): void {

@@ -89,3 +89,21 @@ describe('the collaboration server over its store', () => {
     expect(storedTitle()).toBe('共有テスト');
   });
 });
+
+describe('the states YAML is edited from', () => {
+  it('are the last 50 read of a board, one read again counted once, and the history holds none of them', () => {
+    const drawing = (text: string) => ({ version: 1 as const, id: seed.board.id, meta: { title: text, project: '' }, nodes: [], edges: [] });
+    const [first, second] = ['1', '2'].map((text) => store.keepYamlBase(seed.id, drawing(text)));
+    for (let i = 3; i <= 50; i++) store.keepYamlBase(seed.id, drawing(String(i)));
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 1000 });
+    try {
+      expect(store.keepYamlBase(seed.id, drawing('1'))).toBe(first);
+      store.keepYamlBase(seed.id, drawing('51'));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(store.yamlBase(seed.id, seed.board.id, first)).toEqual(drawing('1'));
+    expect(store.yamlBase(seed.id, seed.board.id, second)).toBe('expired-base');
+    expect(store.revisions(seed.id, seed.board.id)).toEqual([]);
+  });
+});

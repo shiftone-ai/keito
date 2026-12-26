@@ -65,16 +65,28 @@ async function editor() {
 interface Result {
   code: number | null;
   out: string;
-  answer: { ok: boolean; reason?: string; at?: string; op?: string; added?: string; boards?: Doc[]; title?: string; role?: string };
+  answer: { ok: boolean; reason?: string; at?: string; op?: string; added?: string; boards?: Doc[]; conflicts?: Told[]; title?: string; role?: string };
+}
+
+interface Told {
+  at: string;
+  kind: string;
+  base?: unknown;
+  yaml?: unknown;
+  now?: unknown;
 }
 
 const link = (secret = token, project = seed.id, at = server.url): string => `http://localhost:5183/#/s/${project}?${new URLSearchParams({ server: at, token: secret })}`;
 
-async function keito(args: string[], { input = '', given = link() } = {}): Promise<Result> {
+async function run(args: string[], { input = '', given = link() } = {}): Promise<Omit<Result, 'answer'>> {
   const child = spawn(process.execPath, ['--import', 'tsx', 'cli/keito.ts', 'shared', ...args], { env: { ...process.env, KEITO_SHARED_LINK: given } });
   child.stdin.end(input);
   const [out, err, [code]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, 'exit') as Promise<[number | null]>]);
-  return { code, out: out + err, answer: JSON.parse(out) };
+  return { code, out: out + err };
+}
+async function keito(...given: Parameters<typeof run>): Promise<Result> {
+  const { code, out } = await run(...given);
+  return { code, out, answer: JSON.parse(out) };
 }
 const edit = (command: object, { op, given }: { op?: string; given?: string } = {}): Promise<Result> => keito(['edit', ...(op ? ['--op', op] : [])], { input: JSON.stringify({ board: seed.board.id, ...command }), given });
 
@@ -91,6 +103,13 @@ async function boards(): Promise<Doc[]> {
 }
 const boardNow = async (id = seed.board.id): Promise<Doc> => (await boards()).find((b) => b.id === id)!;
 const deviceIn = (doc: Doc, id: string): DeviceNode | undefined => doc.nodes.find((n) => n.id === id) as DeviceNode | undefined;
+
+async function yamlNow(board = seed.board.id): Promise<string> {
+  const { code, out } = await run(['yaml', board]);
+  expect(code).toBe(0);
+  return out;
+}
+const apply = (yaml: string, { op, given, board = seed.board.id }: { op?: string; given?: string; board?: string } = {}): Promise<Result> => keito(['apply', board, ...(op ? ['--op', op] : [])], { input: yaml, given });
 
 const PC = { text: 'メインPC', ports: [{ name: 'HDMI', side: 'right', signal: 'video' }] };
 const MONITOR = { text: 'モニター', ports: [{ name: 'IN', side: 'left', signal: 'video' }] };
@@ -278,6 +297,9 @@ describe('the command line on a shared project', () => {
       [['boards', '--op', 'x'], '--op'],
       [['boards', '--dir'], 'arguments'],
       [['edit', 'nowhere.json'], 'file'],
+      [['yaml'], 'board'],
+      [['apply'], 'board'],
+      [['apply', seed.board.id, 'nowhere.yaml'], 'file'],
       [['boards'], 'KEITO_SHARED_LINK', ''],
       [['boards'], 'KEITO_SHARED_LINK', link(token, seed.id, 'ftp://127.0.0.1')],
       [['boards'], 'KEITO_SHARED_LINK', link(token, seed.id, 'localhost:1235')],
@@ -302,5 +324,115 @@ describe('the command line on a shared project', () => {
       if (terminal) Object.defineProperty(process.stdin, 'isTTY', terminal);
       else delete (process.stdin as { isTTY?: boolean }).isTTY;
     }
+  });
+});
+
+describe('a shared board as YAML edited away from it', () => {
+  it('changes what the YAML changed alone, keeping what an editor on screen changed since, under the same ids, once however often it is sent', async () => {
+    const a = await editor();
+    const pc = a.add('pc');
+    const monitor = await saved({ type: 'addDevice', device: MONITOR });
+    await a.stored();
+    const port = deviceIn(await boardNow(), pc.id)!.ports.find((p) => p.signal === 'video')!;
+    const cable = await saved({ type: 'addLine', line: { from: { node: pc.id, port: port.id }, to: { node: monitor, port: 'p1' } } });
+    const yaml = await yamlNow();
+
+    a.s().updateNode(pc.id, { x: 640, y: 320, ip: '10.0.0.5' });
+    const other = a.add('pc');
+    await a.stored();
+    const edited = yaml
+      .replace(`name: ${pc.text}`, 'name: 本番PC')
+      .replace(`${port.name}:video`, 'SDI:video')
+      .replace(`${pc.id}.${port.name}`, `${pc.id}.SDI`)
+      .replace('type: video', 'type: video\n    length: 5')
+      .replace('devices:', 'devices:\n  - name: 予備\n    note: 控え');
+    expect(await apply(edited, { op: 'yaml-1' })).toMatchObject({ code: 0, answer: { ok: true, status: 'saved', op: 'yaml-1' } });
+    await until(() => a.device(pc.id)?.text === '本番PC', 5_000, 'the YAML to reach the editor');
+
+    const now = a.s().doc;
+    expect(a.device(pc.id)).toMatchObject({ x: 640, y: 320, ip: '10.0.0.5' });
+    expect(a.device(pc.id)!.ports.find((p) => p.id === port.id)?.name).toBe('SDI');
+    expect(a.device(other.id)).toBeDefined();
+    expect(now.edges).toEqual([expect.objectContaining({ id: cable, from: { node: pc.id, port: port.id }, length: 5 })]);
+
+    await restart();
+    expect((await apply(edited, { op: 'yaml-1' })).code).toBe(0);
+    expect((await boardNow()).nodes.filter((n) => n.text === '予備')).toHaveLength(1);
+  });
+
+  it('applies nothing when the same item, a device or what is connected changed since, telling of each', async () => {
+    const [pc, gone, spare] = [await saved({ type: 'addDevice', device: PC }), await saved({ type: 'addDevice', device: { text: '仮' } }), await saved({ type: 'addDevice', device: MONITOR })];
+    const yaml = await yamlNow();
+    const a = await editor();
+    a.s().updateNode(pc, { ip: '10.0.0.5' });
+    a.s().mutate((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== gone) }));
+    await a.stored();
+    await saved({ type: 'addLine', line: { from: { node: pc, port: 'p1' }, to: { node: spare, port: 'p1' } } });
+    const [before, stored] = [await boardNow(), storedEdits(data, seed.id)];
+
+    const withoutSpare = yaml.replace(new RegExp(`  - id: ${spare}\\n(    .*\\n)+`), '');
+    const edited = withoutSpare.replace('name: メインPC', 'name: 本番PC\n    ip: 10.0.0.9').replace('name: 仮', 'name: 仮 2');
+    const refused = await apply(edited);
+    expect(refused).toMatchObject({ code: 1, answer: { ok: false, reason: 'conflict' } });
+    expect(refused.answer.conflicts).toHaveLength(3);
+    expect(refused.answer.conflicts).toEqual(
+      expect.arrayContaining([
+        { at: `devices.${pc}.ip`, kind: 'changed', base: null, yaml: '10.0.0.9', now: '10.0.0.5' },
+        { at: `devices.${gone}`, kind: 'deleted' },
+        { at: expect.stringMatching(/^cables\..*\.to$/), kind: 'connected' },
+      ]),
+    );
+    expect(await boardNow()).toEqual(before);
+    expect(storedEdits(data, seed.id)).toBe(stored);
+  });
+
+  it('lets one of two YAMLs changing one item at once in, and refuses the other', async () => {
+    await saved({ type: 'addDevice', device: PC });
+    const yaml = await yamlNow();
+    const results = await Promise.all(['A', 'B'].map((name) => apply(yaml.replace('name: メインPC', `name: ${name}`))));
+    expect(results.map((r) => r.answer.reason ?? 'saved').sort()).toEqual(['conflict', 'saved']);
+  });
+
+  it('refuses YAML of no state, of one the board never had and of one no longer kept, writing nothing, while one applied before is still answered saved', async () => {
+    const elsewhere = administer(data, (store) => {
+      const other = store.initProject({ title: '別の案件', board: '配置', shape: '図形', kind: 'system' });
+      return { board: other.board.id, given: link(store.addGrant(other.id).token, other.id) };
+    });
+    const yaml = await yamlNow();
+    const edited = yaml.replace('text: 図形', 'text: 別名');
+    expect((await apply(edited, { op: 'yaml-1' })).code).toBe(0);
+    const stored = storedEdits(data, seed.id);
+
+    expect(await apply(edited.replace(/^base: .*\n/, ''))).toMatchObject({ code: 1, answer: { reason: 'no-base' } });
+    expect(await apply(edited.replace(/^base: .*/, 'base: made-up'))).toMatchObject({ code: 1, answer: { reason: 'unknown-base' } });
+    expect(await apply(edited, elsewhere)).toMatchObject({ code: 1, answer: { reason: 'unknown-base' } });
+
+    const db = new DatabaseSync(join(data, 'keito-collab.sqlite'));
+    db.prepare('UPDATE yaml_bases SET read_at = ?').run(new Date(Date.now() - 8 * 86_400_000).toISOString());
+    db.close();
+    expect(await apply(edited)).toMatchObject({ code: 1, answer: { reason: 'expired-base' } });
+    expect((await apply(edited, { op: 'yaml-1' })).code).toBe(0);
+    await yamlNow();
+    expect(await apply(edited)).toMatchObject({ code: 1, answer: { reason: 'expired-base' } });
+    expect(storedEdits(data, seed.id)).toBe(stored);
+  });
+
+  it('is given to those who may see the project, and applied for those who may edit it', async () => {
+    const { viewer, elsewhere } = administer(data, (store) => ({
+      viewer: store.addGrant(seed.id, 'viewer').token,
+      elsewhere: store.addGrant(store.initProject({ title: '別の案件', board: '配置', shape: '図形' }).id).token,
+    }));
+    const seen = await run(['yaml', seed.board.id], { given: link(viewer) });
+    expect(seen.code).toBe(0);
+    expect(await apply(seen.out.replace('text: 図形', 'text: 別名'), { given: link(viewer) })).toMatchObject({ code: 1, answer: { reason: 'read-only' } });
+    expect(await keito(['yaml', seed.board.id], { given: link(elsewhere) })).toMatchObject({ code: 1, answer: { reason: 'no-access' } });
+    expect(await keito(['yaml', 'nowhere'])).toMatchObject({ code: 1, answer: { reason: 'missing', at: 'board' } });
+  });
+
+  it('refuses a setting of the board, a link and YAML that cannot be read, naming them', async () => {
+    await saved({ type: 'addDevice', device: PC });
+    const yaml = await yamlNow();
+    const answers = await Promise.all([yaml.replace(/^title: .*$/m, 'title: 別名'), yaml.replace('name: メインPC', 'name: メインPC\n    shared: key'), `${yaml}cables: none\n`].map((edited) => apply(edited)));
+    expect(answers.map((r) => [r.answer.reason, r.answer.at])).toEqual([['unsupported', 'command.yaml.title'], ['unsupported', expect.stringMatching(/\.shared$/)], ['malformed', 'command.yaml']]);
   });
 });

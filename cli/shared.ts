@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { type CommandFailure, commandAddress, projectAddress, readCommandAnswer, readProjectAnswer } from '../src/collab/commandProtocol';
+import { type CommandFailure, commandAddress, projectAddress, readCommandAnswer, readProjectAnswer, readYamlAnswer, yamlAddress } from '../src/collab/commandProtocol';
+import type { RefusalDetail } from '../src/collab/commandRefusal';
 import type { SharedJoin } from '../src/collab/client';
 import { readJoinLink } from '../src/collab/join';
 
@@ -10,10 +11,23 @@ export const SHARED_HELP = `keito shared — 共有案件を、参加リンク�
   boards                         案件名・権限・ボードの一覧（id・タイトル・種類）
   show [ボード id]                ボードの内容（省略するとすべてのボード）
   edit [ファイル|-] [--op 操作ID]  JSON の操作を 1 つ実行する（- または省略で標準入力）
+  yaml <ボード id>                ボードを、基準版（base）の付いた YAML で出す
+  apply <ボード id> [ファイル|-] [--op 操作ID]
+                                 yaml で出して直した YAML から、直した項目だけを反映する
 
 結果は標準出力に JSON で出ます。成功は {"ok":true,…} で終了コード 0、失敗は {"ok":false,"reason":…} で終了コード 1、
-使い方の誤りは {"ok":false,"reason":"usage",…} で終了コード 2 です。edit は、共同編集サーバーが変更を保存してから成功を返します。
+使い方の誤りは {"ok":false,"reason":"usage",…} で終了コード 2 です。yaml は、成功すると YAML をそのまま出します。edit と apply は、共同編集サーバーが変更を保存してから成功を返します。
 reason が no-answer・failed のときは、結果の op を --op に渡して同じ操作を送り直せます。保存済みでも、二重には変更しません。
+
+apply は、YAML の base が示す時点の図、直した YAML、今の図を比べます（YAML の書式は keito guide）:
+  - 直していない項目は、ほかの人の変更を残します。YAML から消した要素は、ボードからも消えます。
+  - 直した項目をほかの人も変えていたときなどは、何も反映せず、reason が conflict になります。conflicts に、項目（at）と
+    理由（kind）が並びます。changed: ほかの人も変えた、deleted: 対象が消えた、taken: 足した id が使われている、
+    connected: 消す機材・ポートに線がつながった。changed では、base（基準版）・yaml（直した値）・now（今の値）も出ます。
+  - base がない YAML（no-base）、このボードのものでない base（unknown-base）、期限が切れた base（expired-base）は反映しません。
+    base は、7 日のあいだ、ボードごとに新しい順に 50 件まで使えます。
+  - 反映できなかったときと、反映したあとに続けて直すときは、yaml でもう一度取り出してから直します。
+  - title・kind・colors などボードの設定、機材の shared・runsOn は変えられません（unsupported）。shared・runsOn は edit で変えます。
 
 操作（id は show で確かめます。追加したものの id は、結果の added に出ます）:
   {"type":"addDevice","board":"…","device":{"text":"メインPC","ip":"10.0.0.1","ports":[{"name":"HDMI","side":"right","signal":"video"}]}}
@@ -50,13 +64,17 @@ const MESSAGES: Record<Reason, string> = {
   required: 'この項目は空にできません',
   missing: '対象が見つかりません',
   invalid: '今のボードでは、この操作はできません',
+  'no-base': 'YAML に基準版（base）がありません。keito shared yaml で取り出した YAML を直してください',
+  'unknown-base': 'YAML の基準版（base）は、このボードのものではありません。keito shared yaml で取り出し直してください',
+  'expired-base': 'YAML の基準版（base）の期限が切れています。keito shared yaml で取り出し直してください',
+  conflict: 'YAML を取り出したあとに、同じ項目や対象が変わっています。何も反映していません。keito shared yaml で取り出し直してください',
   failed: '共同編集サーバーが処理できませんでした',
 };
 
 function print(result: object): void {
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
-function failed(reason: Reason, more: { op?: string; at?: string } = {}): number {
+function failed(reason: Reason, more: { op?: string; at?: string } & RefusalDetail = {}): number {
   print({ ok: false, reason, message: MESSAGES[reason] ?? reason, ...more });
   return reason === 'usage' ? 2 : 1;
 }
@@ -97,21 +115,33 @@ async function look({ server, project, token }: SharedJoin, contents: boolean, b
   return 0;
 }
 
-async function edit({ server, project, token }: SharedJoin, op: string, text: string): Promise<number> {
-  let command: unknown;
+async function yaml({ server, project, token }: SharedJoin, board: string): Promise<number> {
+  const answer = readYamlAnswer(await answerOrNull(yamlAddress(server, project, board), token));
+  if (!answer) return failed('no-answer');
+  if (!answer.ok) return failed(answer.reason, { at: answer.at });
+  process.stdout.write(answer.yaml);
+  return 0;
+}
+
+function commandIn(text: string): unknown {
   try {
-    command = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
-    return failed('malformed', { op, at: 'command' });
+    return undefined;
   }
+}
+
+async function edit({ server, project, token }: SharedJoin, op: string, command: unknown): Promise<number> {
+  if (command === undefined) return failed('malformed', { op, at: 'command' });
   const answer = readCommandAnswer(await answerOrNull(commandAddress(server, project), token, JSON.stringify({ op, command })), op);
   if (!answer) return failed('no-answer', { op });
-  if (!answer.ok) return failed(answer.reason, { op, at: answer.at });
+  if (!answer.ok) return failed(answer.reason, { op, at: answer.at, detail: answer.detail, conflicts: answer.conflicts });
   print(answer);
   return 0;
 }
 
-const MOST_ARGUMENTS: Record<string, number> = { help: 0, boards: 0, show: 1, edit: 1 };
+const MOST_ARGUMENTS: Record<string, number> = { help: 0, boards: 0, show: 1, edit: 1, yaml: 1, apply: 2 };
+const EDITS = new Set(['edit', 'apply']);
 
 /** Run a command on a shared project, its result printed as JSON; returns the exit code. `input` reads a file, or the standard input. */
 export async function shared(args: string[], input: (file: string | undefined) => Promise<string>): Promise<number> {
@@ -119,7 +149,7 @@ export async function shared(args: string[], input: (file: string | undefined) =
   if (!Object.hasOwn(MOST_ARGUMENTS, command)) return failed('usage', { at: 'command' });
   const opAt = rest.indexOf('--op');
   const [, op] = opAt < 0 ? [] : rest.splice(opAt, 2);
-  if (opAt >= 0 && (command !== 'edit' || !op || op.startsWith('--'))) return failed('usage', { at: '--op' });
+  if (opAt >= 0 && (!EDITS.has(command) || !op || op.startsWith('--'))) return failed('usage', { at: '--op' });
   if (rest.length > MOST_ARGUMENTS[command] || rest.some((arg) => arg.startsWith('--'))) return failed('usage', { at: 'arguments' });
   if (command === 'help') {
     console.log(SHARED_HELP);
@@ -127,9 +157,13 @@ export async function shared(args: string[], input: (file: string | undefined) =
   }
   const join = joinGiven();
   if (!join) return failed('usage', { at: 'KEITO_SHARED_LINK' });
-  const [arg] = rest;
-  if (command !== 'edit') return look(join, command === 'show', arg);
-  if ((!arg || arg === '-') && process.stdin.isTTY) return failed('usage', { at: 'file' });
-  const text = await input(arg).catch(() => null);
-  return text === null ? failed('usage', { at: 'file' }) : edit(join, op ?? randomUUID(), text);
+  const board = command === 'edit' ? undefined : rest.shift();
+  if (!board && (command === 'yaml' || command === 'apply')) return failed('usage', { at: 'board' });
+  if (command === 'yaml') return yaml(join, board!);
+  if (!EDITS.has(command)) return look(join, command === 'show', board);
+  const [file] = rest;
+  if ((!file || file === '-') && process.stdin.isTTY) return failed('usage', { at: 'file' });
+  const text = await input(file).catch(() => null);
+  if (text === null) return failed('usage', { at: 'file' });
+  return edit(join, op ?? randomUUID(), command === 'apply' ? { type: 'applyYaml', board, yaml: text } : commandIn(text));
 }
