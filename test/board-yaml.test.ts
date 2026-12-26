@@ -70,6 +70,15 @@ describe('a shared board as YAML', () => {
     expect(['left', 'right'].map((side) => ports.filter((p) => p.side === side).map((p) => p.name))).toEqual([['IN1', 'IN2'], ['NEW', 'OUT1', 'OUT2']]);
   });
 
+  it('puts a new flow and a new cable where the YAML lists each among its own kind, however the two are mixed on the board', () => {
+    const doc = fromYaml('shapes: [{ id: a, pos: [0, 0] }, { id: b, pos: [300, 0] }]\ncables: [{ id: c1, from: a, to: b, type: lan }, { id: c2, from: a, to: b, type: lan }]\nflows: [{ id: f1, from: a, to: b }, { id: f2, from: a, to: b }]', blank());
+    const [c1, c2, f1, f2] = doc.edges;
+    const base = { ...doc, edges: [f1, c1, c2, f2] };
+    const yaml = writeBoardYaml(base, 'base').replace('flows:', 'flows:\n  - { id: f0, from: a, to: b }').replace('cables:', 'cables:\n  - { id: c0, from: a, to: b, type: lan }');
+    const ids = plan(yaml, base).drawing.edges.map((e) => e.id);
+    expect(['c', 'f'].map((kind) => ids.filter((id) => id.startsWith(kind)))).toEqual([['c0', 'c1', 'c2'], ['f0', 'f1', 'f2']]);
+  });
+
   it('tells of a port moved to the other side that someone else took off', () => {
     const base = board();
     const now = { ...base, nodes: base.nodes.map((n) => (n.id === 'a' && n.type === 'device' ? { ...n, ports: n.ports.filter((p) => p.name !== 'HDMI') } : n)), edges: base.edges.filter((e) => e.id !== 'e1') };

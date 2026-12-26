@@ -133,6 +133,7 @@ const pick = (x: object, keys: readonly string[]): unknown[] => keys.map((key) =
 
 const SECTION: Record<Node['type'], string> = { device: 'devices', shape: 'shapes', sticky: 'shapes', text: 'shapes', junction: 'junctions', legend: 'legends', sequence: 'sequences', image: 'images', frame: 'areas' };
 const placeOf = (n: Node): string => `${SECTION[n.type]}.${isFrame(n) ? n.text : n.id}`;
+const LINE_SECTIONS = ['cables', 'flows'];
 const lineSectionOf = (e: Edge): string => (e.signal === 'flow' ? 'flows' : 'cables');
 const linePlaceOf = (e: Edge): string => `${lineSectionOf(e)}.${e.id}`;
 
@@ -238,20 +239,14 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     return withRuns(held, runsBetween(before, yaml.filter((id) => both.has(id) || added.has(id))), true);
   }
 
-  function arranged<T extends { id: string }>({ base, yaml, now }: Three<readonly T[]>, held: readonly T[], { removed, added }: { removed: ReadonlySet<string>; added: readonly T[] }, at: string): T[] {
+  function arranged<T extends { id: string }>({ base, yaml, now }: Three<readonly T[]>, held: readonly T[], { removed, added }: { removed: ReadonlySet<string>; added: readonly T[] }, sections: readonly string[], sectionOf: (x: T) => string): T[] {
     const all = byId([...held, ...added]);
     const left = (list: readonly T[]): string[] => idsOf(list).filter((id) => !removed.has(id));
-    return ordered(idsOf(base), idsOf(yaml), left(now), new Set(idsOf(added)), at, left(held)).map((id) => all.get(id)!);
-  }
-
-  function arrangedPorts({ base, yaml, now }: Three<readonly Port[]>, held: readonly Port[], { removed, added }: { removed: ReadonlySet<string>; added: readonly Port[] }, place: string): Port[] {
-    const all = byId([...held, ...added]);
-    const left = (list: readonly Port[]): string[] => idsOf(list).filter((id) => !removed.has(id));
-    const order = (['left', 'right'] as const).reduce((ids, side) => {
-      const [b, e, n] = [base, yaml, now].map((ports) => ports.filter((p) => p.side === side));
+    const order = sections.reduce((ids, at) => {
+      const [b, e, n] = [base, yaml, now].map((list) => list.filter((x) => sectionOf(x) === at));
       const before = new Set(idsOf(b));
       const come = new Set(idsOf(e).filter((id) => all.has(id) && !before.has(id)));
-      return ordered(idsOf(b), idsOf(e), left(n), come, `${place}.${side === 'left' ? 'in' : 'out'}`, ids);
+      return ordered(idsOf(b), idsOf(e), left(n), come, at, ids);
     }, left(held));
     return order.map((id) => all.get(id)!);
   }
@@ -272,7 +267,7 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
       if (typeof name === 'string') texts.push([{ id: e.id, field: 'port', port: port.now.id }, name]);
       now.set(port.now.id, { ...now.get(port.now.id)!, ...set });
     });
-    return { ...current, ports: arrangedPorts({ base: b.ports, yaml: e.ports, now: n.ports }, [...now.values()], changed, place) };
+    return { ...current, ports: arranged({ base: b.ports, yaml: e.ports, now: n.ports }, [...now.values()], changed, [`${place}.in`, `${place}.out`], (p) => `${place}.${p.side === 'left' ? 'in' : 'out'}`) };
   }
 
   function changeRows({ base: b, yaml: e, now: n }: Three<LegendNode>): void {
@@ -318,7 +313,7 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
   const drawing: Doc = {
     ...now,
     nodes: [...areas, ...kept, ...others],
-    edges: arranged({ base: was.edges, yaml: edited.edges, now: seen.edges }, [...lines.values()], changedLines, 'cables'),
+    edges: arranged({ base: was.edges, yaml: edited.edges, now: seen.edges }, [...lines.values()], changedLines, LINE_SECTIONS, lineSectionOf),
   };
 
   const holds = (nodesById: Map<string, Node>, end: EdgeEnd): boolean => {
@@ -343,7 +338,7 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
 
   if (conflicts.length) throw new CommandRefusal('conflict', 'command.yaml', { conflicts });
   const placeInYaml = new Map(
-    ['cables', 'flows'].flatMap((section) => {
+    LINE_SECTIONS.flatMap((section) => {
       const rows = rowsOf(root, section);
       return edited.edges.filter((e) => lineSectionOf(e) === section).map((e, i) => [e.id, rows[i].at] as const);
     }),
