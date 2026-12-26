@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { planYaml, writeBoardYaml } from '../src/collab/boardYaml';
+import { fromYaml } from '../src/model/dsl';
+import type { DeviceNode, Doc } from '../src/model/types';
+import { blank } from './helpers';
+
+const BOARD = `title: t
+areas: [{ name: 客席, rect: [0, 0, 500, 500] }]
+devices:
+  - { id: a, name: A, in: [LAN:lan], out: [LAN:lan, HDMI:video, DP:video], pos: [0, 0] }
+  - { id: b, name: B, in: [IN:video, IN:video, LAN:lan], pos: [400, 0] }
+cables:
+  - { id: e1, from: a.HDMI, to: b.IN#1, type: video, labelAt: 0.3 }
+  - { id: e2, from: a.DP, to: b.IN#2, type: video }
+  - { id: e3, from: a.LAN, to: b.LAN, type: lan }
+`;
+
+/** A board as edited on screen: its ports of both sides mixed, places not whole, and a line drawn from an input to an output. */
+function board(): Doc {
+  const doc = fromYaml(BOARD, blank());
+  return {
+    ...doc,
+    nodes: doc.nodes.map((n) => (n.type === 'device' ? { ...n, x: n.x + 0.4, ports: [...n.ports].reverse() } : n)),
+    edges: doc.edges.map((e) => (e.id === 'e1' ? { ...e, from: e.to, to: e.from } : e)),
+  };
+}
+const plan = (yaml: string, base: Doc, now = base) => planYaml(yaml, base, now, (id) => [...now.nodes, ...now.edges].some((x) => x.id === id), 'new');
+
+describe('a shared board as YAML', () => {
+  it('changes nothing of the board when nothing of the YAML was, whatever others changed', () => {
+    const base = board();
+    const now = { ...base, nodes: base.nodes.map((n) => ({ ...n, x: n.x + 50 })), edges: base.edges.slice(1) };
+    expect(plan(writeBoardYaml(base, 'base'), base, now)).toEqual({ drawing: { ...now, listOrder: {} }, texts: [], joined: [] });
+  });
+
+  it('keeps the ids of a port and an area renamed, and puts a new port and a cable where the YAML lists them', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base')
+      .replace('HDMI:video', 'SDI:video, NEW:lan')
+      .replaceAll('a.HDMI', 'a.SDI')
+      .replace('name: 客席', 'name: 舞台')
+      .replace('cables:', 'cables:\n  - { id: e9, from: a.NEW, to: b.LAN, type: lan }');
+    const { drawing, texts } = plan(yaml, base);
+    const device = (doc: Doc) => doc.nodes.find((n): n is DeviceNode => n.id === 'a')!;
+    const hdmi = device(base).ports.find((p) => p.name === 'HDMI')!.id;
+    const area = base.nodes.find((n) => n.type === 'frame')!.id;
+    expect(texts).toEqual(expect.arrayContaining([[{ id: 'a', field: 'port', port: hdmi }, 'SDI'], [{ id: area, field: 'text' }, '舞台']]));
+    expect(texts).toHaveLength(2);
+    const ids = device(drawing).ports.map((p) => p.id);
+    expect(ids[ids.indexOf(hdmi) + 1]).toBe('p-new-1');
+    expect(drawing.edges.map((e) => e.id)).toEqual(['e9', 'e1', 'e2', 'e3']);
+    expect(drawing.edges.slice(1)).toEqual(base.edges);
+  });
+
+  it('moves the label of a line drawn from an input to an output to where the YAML shows it', () => {
+    const base = board();
+    const edited = writeBoardYaml(base, 'base').replace('b.IN#1', 'b.IN#2').replace('labelAt: 0.3', 'labelAt: 0.25');
+    const { drawing } = plan(edited, base);
+    const labelOf = (yaml: string, doc: Doc) => fromYaml(yaml, doc).edges.find((e) => e.id === 'e1')?.labelAt;
+    expect(labelOf(writeBoardYaml(drawing, 'base'), drawing)).toBe(labelOf(edited, base));
+  });
+
+  it('puts a new port where the YAML lists it among those of its side, however the two sides are mixed on the board', () => {
+    const doc = fromYaml('devices: [{ id: a, name: A, in: [IN1:lan, IN2:lan], out: [OUT1:lan, OUT2:lan], pos: [0, 0] }]', blank());
+    const [a] = doc.nodes as DeviceNode[];
+    const [in1, in2, out1, out2] = a.ports;
+    const base = { ...doc, nodes: [{ ...a, ports: [in1, out1, out2, in2] }] };
+    const { drawing } = plan(writeBoardYaml(base, 'base').replace('OUT1:lan', 'NEW:lan, OUT1:lan'), base);
+    const { ports } = drawing.nodes[0] as DeviceNode;
+    expect(['left', 'right'].map((side) => ports.filter((p) => p.side === side).map((p) => p.name))).toEqual([['IN1', 'IN2'], ['NEW', 'OUT1', 'OUT2']]);
+  });
+
+  it('puts a new flow and a new cable where the YAML lists each among its own kind, however the two are mixed on the board', () => {
+    const doc = fromYaml('shapes: [{ id: a, pos: [0, 0] }, { id: b, pos: [300, 0] }]\ncables: [{ id: c1, from: a, to: b, type: lan }, { id: c2, from: a, to: b, type: lan }]\nflows: [{ id: f1, from: a, to: b }, { id: f2, from: a, to: b }]', blank());
+    const [c1, c2, f1, f2] = doc.edges;
+    const base = { ...doc, edges: [f1, c1, c2, f2] };
+    const yaml = writeBoardYaml(base, 'base').replace('flows:', 'flows:\n  - { id: f0, from: a, to: b }').replace('cables:', 'cables:\n  - { id: c0, from: a, to: b, type: lan }');
+    const ids = plan(yaml, base).drawing.edges.map((e) => e.id);
+    expect(['c', 'f'].map((kind) => ids.filter((id) => id.startsWith(kind)))).toEqual([['c0', 'c1', 'c2'], ['f0', 'f1', 'f2']]);
+  });
+
+  it('tells of a port moved to the other side that someone else took off', () => {
+    const base = board();
+    const now = { ...base, nodes: base.nodes.map((n) => (n.id === 'a' && n.type === 'device' ? { ...n, ports: n.ports.filter((p) => p.name !== 'HDMI') } : n)), edges: base.edges.filter((e) => e.id !== 'e1') };
+    const yaml = writeBoardYaml(base, 'base').replace(', HDMI:video', '').replace('in: [ LAN:lan', 'in: [ HDMI:video, LAN:lan');
+    expect(() => plan(yaml, base, now)).toThrow('conflict: command.yaml');
+  });
+
+  it('refuses a picture the state edited from does not have, with or without its data', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    const refusal = (image: string) => expect(() => plan(`${yaml}images:\n  - ${image}\n`, base));
+    refusal('{ id: logo, name: ロゴ }').toThrow('unsupported: command.yaml.images.logo.src');
+    refusal('{ name: ロゴ }').toThrow('unsupported: command.yaml.images[0].src');
+    refusal('{ id: logo, src: "data:image/png;base64,AA==" }').toThrow('unsupported: command.yaml.images.logo.src');
+  });
+
+  it('refuses a device already there left without a name', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    for (const name of ['', '    name:\n', '    name: ""\n']) expect(() => plan(yaml.replace('    name: A\n', name), base)).toThrow('required: command.yaml.devices.a.name');
+  });
+});

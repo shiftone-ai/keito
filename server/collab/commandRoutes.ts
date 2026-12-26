@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Document, Hocuspocus } from '@hocuspocus/server';
 import * as Y from 'yjs';
+import { writeBoardYaml } from '../../src/collab/boardYaml';
 import { boardList } from '../../src/collab/boards';
 import { type Command, CommandRefusal, addedId, readCommand, writeCommand } from '../../src/collab/commands';
 import { SCHEMA, boardDoc, projectTitle } from '../../src/collab/model';
-import { type CommandAnswer, type CommandFailure, type ProjectAnswer, projectOfPath } from '../../src/collab/commandProtocol';
+import { type CommandAnswer, type CommandFailure, type ProjectAnswer, type YamlAnswer, projectOfPath, yamlOfPath } from '../../src/collab/commandProtocol';
+import type { RefusalDetail } from '../../src/collab/commandRefusal';
 import { type Denial, type Need, authenticate, authorize } from './access';
 import { bodyOf, secretOf } from './request';
 import type { CollabStore } from './store';
@@ -25,14 +27,18 @@ const STATUS: Record<CommandFailure, number> = {
   required: 400,
   unsupported: 422,
   invalid: 422,
+  'no-base': 400,
+  'unknown-base': 404,
+  'expired-base': 410,
+  conflict: 409,
   failed: 503,
 };
 
-function answer(response: ServerResponse, status: number, body: CommandAnswer | ProjectAnswer): void {
+function answer(response: ServerResponse, status: number, body: CommandAnswer | ProjectAnswer | YamlAnswer): void {
   response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   response.end(JSON.stringify(body));
 }
-const refuse = (response: ServerResponse, reason: CommandFailure, at?: string): void => answer(response, STATUS[reason], { ok: false, reason, ...(at ? { at } : {}) });
+const refuse = (response: ServerResponse, reason: CommandFailure, at?: string, more?: RefusalDetail): void => answer(response, STATUS[reason], { ok: false, reason, ...(at ? { at } : {}), ...more });
 
 const withKeysSorted = (command: unknown): string =>
   JSON.stringify(command, (_, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
@@ -60,18 +66,23 @@ function editOnCopy(document: Y.Doc, command: Command, uuid: string): Uint8Array
 /**
  * The shared projects as the command line reads and edits them, over HTTP on the collaboration
  * server's own port, with `Authorization: Bearer <invite secret>`: GET `…/projects/<project>` for its
- * boards, POST `…/projects/<project>/commands` with `{ op, command }` to edit it. A command is
+ * boards, GET `…/projects/<project>/boards/<board>/yaml` for a board as YAML that names the state it is
+ * of, POST `…/projects/<project>/commands` with `{ op, command }` to edit it. A command is
  * answered `saved` once its edit is stored, and one sent again under its op id is answered so again
  * without being stored twice. Resolves to whether the request was one of these (and so answered).
  */
 export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) {
   const accessOf = (request: IncomingMessage, project: string, need: Need) => authorize(store, authenticate(store, secretOf(request)), project, need);
 
-  function read(response: ServerResponse, project: string, role: ProjectAnswer['role']): void {
+  function read(response: ServerResponse, project: string, role: ProjectAnswer['role'], board?: string): void {
     const ydoc = new Y.Doc();
     try {
       Y.applyUpdate(ydoc, store.load(project)!);
-      answer(response, 200, { ok: true, project, title: projectTitle(ydoc), role, boards: boardList(ydoc).flatMap((b) => boardDoc(ydoc, b.id) ?? []) });
+      if (board === undefined) return answer(response, 200, { ok: true, project, title: projectTitle(ydoc), role, boards: boardList(ydoc).flatMap((b) => boardDoc(ydoc, b.id) ?? []) });
+      const drawing = boardDoc(ydoc, board);
+      if (!drawing) return refuse(response, 'missing', 'board');
+      const base = store.keepYamlBase(project, drawing);
+      answer(response, 200, { ok: true, board, base, yaml: writeBoardYaml(drawing, base) });
     } finally {
       ydoc.destroy();
     }
@@ -103,7 +114,7 @@ export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) 
     }
     const op = sent?.op;
     if (typeof op !== 'string' || !OP.test(op)) return refuse(response, 'malformed', 'op');
-    const command = readCommand(sent?.command);
+    const command = readCommand(sent?.command, (board, base) => store.yamlBase(project, board, base));
     const uuid = repeatableUuid(project, op);
     const outcome = await onOpenDocument(project, (document) => {
       let update: Uint8Array | null = null;
@@ -124,7 +135,9 @@ export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) 
   }
 
   return async function route(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
-    const asked = projectOfPath(new URL(request.url ?? '/', 'http://project').pathname);
+    const path = new URL(request.url ?? '/', 'http://project').pathname;
+    const yaml = yamlOfPath(path);
+    const asked = yaml ? { ...yaml, commands: false } : projectOfPath(path);
     if (!asked) return false;
     const { project, commands } = asked;
     try {
@@ -135,9 +148,9 @@ export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) 
       } else if (request.method !== (commands ? 'POST' : 'GET')) refuse(response, 'unsupported', 'method');
       else if (store.projectSchema(project) !== SCHEMA) refuse(response, 'schema');
       else if (commands) await edit(request, response, project);
-      else read(response, project, access.role);
+      else read(response, project, access.role, yaml?.board);
     } catch (e) {
-      if (e instanceof CommandRefusal) refuse(response, e.reason, e.at);
+      if (e instanceof CommandRefusal) refuse(response, e.reason, e.at, e.more);
       else {
         console.error(`[keito-collab] ${project}: ${commands ? 'command not stored' : 'project not read'}: ${e instanceof Error ? e.message : String(e)}`);
         if (!response.headersSent) refuse(response, 'failed');

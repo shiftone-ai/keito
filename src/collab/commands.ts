@@ -5,7 +5,9 @@ import { junctionSignal } from '../model/presets';
 import { currentSignal, isSignal } from '../model/signals';
 import type { DeviceAt, TextAt } from '../model/target';
 import type { DeviceNode, Doc, Edge, EdgeEnd, Port } from '../model/types';
+import { baseNamedIn, planYaml } from './boardYaml';
 import { boardLines, boardNodes } from './boards';
+import { CommandRefusal, type LostBase } from './commandRefusal';
 import { type DeviceLink, linkedTo, shareKey, writeLink } from './devices';
 import { editBetween } from './edits';
 import { type Check, isNumber, isString, textOf } from './entries';
@@ -15,19 +17,7 @@ import { isNodeValue } from './nodes';
 import { ATTRIBUTES, LINE_ATTRIBUTES } from './scope';
 import { textAt, textPlace } from './typing';
 
-/**
- * Why a command is refused: `unsupported`, no command of that type; `malformed`, a field missing,
- * unknown or not what it must be; `required`, a field emptied that cannot be; `missing`, what it names is not on the board; `invalid`, the board
- * as it is does not allow it.
- */
-export type CommandDenial = 'unsupported' | 'malformed' | 'required' | 'missing' | 'invalid';
-
-/** A command refused, with the field that is the reason. Nothing of it is written. */
-export class CommandRefusal extends Error {
-  constructor(readonly reason: CommandDenial, readonly at: string) {
-    super(`${reason}: ${at}`);
-  }
-}
+export { CommandRefusal } from './commandRefusal';
 
 type Read<T> = (v: unknown, at: string) => T;
 type Fields = Record<string, unknown>;
@@ -128,13 +118,22 @@ const FORMS = {
 };
 type Forms = typeof FORMS;
 
+const YAML_FORM = { board: readName, yaml: readAppended };
+
+/** The state of a board its YAML names as the one it was edited from, as the server kept it. */
+export type BaseOf = (board: string, base: string) => Doc | LostBase;
+
 /** One edit of a shared project asked for as data: what the command line sends the collaboration server. */
-export type Command = { [T in keyof Forms]: { type: T } & { [K in keyof Forms[T]]: Forms[T][K] extends Read<infer V> ? V : never } }[keyof Forms];
+export type Command = { type: 'applyYaml'; board: string; yaml: string; base: Doc | LostBase } | { [T in keyof Forms]: { type: T } & { [K in keyof Forms[T]]: Forms[T][K] extends Read<infer V> ? V : never } }[keyof Forms];
 
 /** A command as sent; throws a CommandRefusal for one this version does not take. */
-export function readCommand(v: unknown): Command {
+export function readCommand(v: unknown, baseOf: BaseOf): Command {
   if (!isRecord(v)) throw new CommandRefusal('malformed', 'command');
   const { type, ...fields } = v;
+  if (type === 'applyYaml') {
+    const { board, yaml } = readFields(fields, 'command', YAML_FORM, Object.keys(YAML_FORM)) as { board: string; yaml: string };
+    return { type, board, yaml, base: baseOf(board, baseNamedIn(yaml)) };
+  }
   if (typeof type !== 'string' || !Object.hasOwn(FORMS, type)) throw new CommandRefusal('unsupported', 'command.type');
   const form = FORMS[type as keyof Forms] as Record<string, Read<unknown>>;
   return { type, ...readFields(fields, 'command', form, Object.keys(form)) } as Command;
@@ -175,6 +174,15 @@ function signalOfAllowedLine(doc: Doc, { from, to }: Pick<Edge, 'from' | 'to'>, 
   if (signal !== 'flow' && lacksPort(from)) throw new CommandRefusal('invalid', `${at}.from.port`);
   if (signal !== 'flow' && lacksPort(to)) throw new CommandRefusal('invalid', `${at}.to.port`);
   return signal;
+}
+
+function inOrderOf(doc: Doc, drawing: Doc): Pick<Doc, 'nodes' | 'edges'> {
+  const sorted = <T extends { id: string }>(list: T[], like: readonly { id: string }[]): T[] => {
+    const at = new Map(like.map((x, i) => [x.id, i]));
+    return [...list].sort((a, b) => (at.get(a.id) ?? like.length) - (at.get(b.id) ?? like.length));
+  };
+  const ports = new Map(drawing.nodes.map((n) => [n.id, n.type === 'device' ? n.ports : []]));
+  return { nodes: doc.nodes.map((n) => (n.type === 'device' ? { ...n, ports: sorted(n.ports, ports.get(n.id)!) } : n)), edges: sorted(doc.edges, drawing.edges) };
 }
 
 function placeOfNew(doc: Doc): { x: number; y: number } {
@@ -230,8 +238,8 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
   const nodes = boardNodes(ydoc, board);
   const lines = boardLines(ydoc, board);
   if (!doc || !nodes || !lines) throw new CommandRefusal('missing', 'command.board');
-  const change = (to: Partial<Pick<Doc, 'nodes' | 'edges'>>): void => {
-    const edit = editBetween(doc, { ...doc, ...to });
+  const change = (to: Partial<Pick<Doc, 'nodes' | 'edges' | 'listOrder'>>, from = doc): void => {
+    const edit = editBetween(from, { ...from, ...to });
     if (!edit) throw new CommandRefusal('unsupported', 'command');
     writeEdit({ nodes, lines }, edit);
   };
@@ -307,6 +315,15 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
       const link = allowedLink(ydoc, doc, command);
       const there = linkedTo(link);
       return writeLink(ydoc, nodes, link, there && shareKey(ydoc, there));
+    }
+    case 'applyYaml': {
+      if (typeof command.base === 'string') throw new CommandRefusal(command.base, 'command.yaml.base');
+      const { drawing, texts, joined } = planYaml(command.yaml, command.base, doc, (id) => nodes.has(id) || lines.has(id), uuid);
+      for (const { line, at } of joined) signalOfAllowedLine(drawing, line, line.signal, `command.yaml.${at}`);
+      change(drawing);
+      for (const [at, text] of texts) writeText(ydoc, board, at, text);
+      const written = boardDoc(ydoc, board)!;
+      return change(inOrderOf(written, drawing), written);
     }
   }
 }

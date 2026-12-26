@@ -1,3 +1,4 @@
+import type { LostBase } from '../../src/collab/commandRefusal';
 import type { ProjectSeed } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
 import type { Doc, Revision } from '../../src/model/types';
@@ -98,6 +99,15 @@ export interface CollabStore {
 
   /** The names of the pictures the history of a project's boards refers to. */
   revisionPictures(project: string): Set<string>;
+
+  /**
+   * Keep a board as it is now, as the state its YAML is edited from (see boardYaml.ts in src/collab),
+   * for a limited time (see sqliteStore.ts); returns the token naming it, the same for a state still kept.
+   */
+  keepYamlBase(project: string, drawing: Doc): string;
+
+  /** The state of a board a token names, or why there is none: `expired-base`, it is no longer kept; `unknown-base`, the token was not given for this board. */
+  yamlBase(project: string, board: string, token: string): Doc | LostBase;
 
   /** Let go of what the store holds open: nothing is asked of it after. */
   close(): void;

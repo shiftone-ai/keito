@@ -1,7 +1,7 @@
 import { Document, isScalar, parse, visit } from 'yaml';
 import { docBounds, frameOf } from './geometry';
 import { autoLayout } from './layout';
-import { freshId } from './ids';
+import { freshId, idsFor } from './ids';
 import { JUNCTION, makeEdge, parsePort, portBase, presetOf, presetPorts } from './presets';
 import { VIDEO_STANDARDS, currentSignal, customSignals, isBuiltInSignal, isSignal, registerSignals } from './signals';
 import { cableKind } from './standards';
@@ -140,7 +140,7 @@ function holdSides(e: Edge, v: Record<string, unknown>): void {
   if (side(v.toSide) && !e.to.port) e.to = { ...e.to, side: side(v.toSide), ...at(v.toAt) };
 }
 
-function refOf(doc: Doc, end: EdgeEnd): string {
+export function refOf(doc: Doc, end: EdgeEnd): string {
   const n = doc.nodes.find((x) => x.id === end.node);
   const port = n?.type === 'device' && end.port ? n.ports.find((p) => p.id === end.port) : undefined;
   if (!port || n?.type !== 'device') return end.node;
@@ -355,7 +355,7 @@ function readYaml(src: string, prev: Doc, relayout: boolean): Doc {
       });
   registerSignals(signals);
 
-  const taken = new Set<string>();
+  const taken = idsFor(prev);
   const prevById = new Map(prev.nodes.map((n) => [n.id, n]));
   const nodes: Node[] = [];
   const unplaced = new Set<string>();

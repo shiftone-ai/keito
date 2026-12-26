@@ -26,7 +26,7 @@ src/canvas/    SVG 描画（画面とエクスポートで共通）とキャン�
 src/export/    PNG / SVG / PDF / Excel
 src/ui/        ツールバー・インスペクタ・各パネル
 src/platform/  保存先とファイル入出力の境界（ブラウザ版とデスクトップアプリで差し替える）
-src/collab/    共有案件の Yjs のデータの形、保存確認のやり取り、共同編集サーバーへの接続、端末内の写し、共有中のボードの保存先
+src/collab/    共有案件の Yjs のデータの形、保存確認のやり取り、YAML の三者比較、共同編集サーバーへの接続、端末内の写し、共有中のボードの保存先
 server/        ボードのフォルダの読み書き（store.ts: 開発サーバーと CLI で共通）と、開発サーバーの保存 API・変更通知
 server/collab/ 共同編集サーバー（Hocuspocus）と、その保存先（store.ts: interface、sqliteStore.ts: SQLite の実装）・管理コマンド（npm run collab）
 cli/           コマンドライン（npm run keito。共有案件の分は shared.ts）
@@ -208,14 +208,26 @@ npm run collab -- delete <案件 id>  # 共有案件を削除する（restore <�
 | 経路 | 必要な権限 | 内容 |
 | --- | --- | --- |
 | `GET /projects/<案件 id>` | `view` | 案件名、招待の権限、削除されていないすべてのボード |
+| `GET /projects/<案件 id>/boards/<ボード id>/yaml` | `view` | 基準版の token（`base`）と、それを先頭に書いたボードの YAML |
 | `POST /projects/<案件 id>/commands` | `edit` | `{"op": "<操作 ID>", "command": {…}}` を 1 つ実行する |
 
-- どちらも、共同編集サーバーと同じポートで、参加リンクのサーバーが `wss://`・`https://` なら HTTPS、`ws://`・`http://` なら HTTP で接続し（画像も同じ。`src/collab/protocol.ts` の `httpAddress`）、`Authorization: Bearer <招待の token>` を付けます。経路は `server/collab/commandRoutes.ts` が受け持ち、`authenticate` と `authorize` で確かめます。変更の権限は、SQLite に書き込むトランザクションの中でもう一度確かめます。
-- 受け付ける操作は、`src/collab/commands.ts` の `FORMS` にあるものだけです（機材・ポート・線の追加・変更・削除と、共有機材の操作）。ほかの操作は、入口の `readCommand` が `unsupported` で断ります。空にできない項目に `null` を渡すと `required` で断ります。操作を足すときは、`FORMS` と `writeCommand` に足します。
+- どれも、共同編集サーバーと同じポートで、参加リンクのサーバーが `wss://`・`https://` なら HTTPS、`ws://`・`http://` なら HTTP で接続し（画像も同じ。`src/collab/protocol.ts` の `httpAddress`）、`Authorization: Bearer <招待の token>` を付けます。経路は `server/collab/commandRoutes.ts` が受け持ち、`authenticate` と `authorize` で確かめます。変更の権限は、SQLite に書き込むトランザクションの中でもう一度確かめます。
+- 受け付ける操作は、`src/collab/commands.ts` の `FORMS` にあるもの（機材・ポート・線の追加・変更・削除と、共有機材の操作）と、下の `applyYaml` だけです。ほかの操作は、入口の `readCommand` が `unsupported` で断ります。空にできない項目に `null` を渡すと `required` で断ります。操作を足すときは、`FORMS` と `writeCommand` に足します。
 - 操作 ID は、案件ごとに、操作の内容の SHA-256 と一緒に `ops` に記録します。変更と記録は 1 つのトランザクションで書き込みます。同じ ID で同じ内容が届くと、保存せずに成功を返し、内容が異なると `mismatch` で断ります。画面の変更の ID と同じ表を使い、画面の変更が使った ID も `mismatch` になります。
 - 追加するものの id は、案件の id と操作 ID から作ります。送り直しても、同じ id を返します。
 - 保存できなかったとき（`failed`）は、開いている画面にも変更を送りません。
 - ログには、案件の id、操作 ID、断った理由だけを出します。
+
+`applyYaml`（`{"type": "applyYaml", "board": "<ボード id>", "yaml": "<YAML>"}`）は、YAML で直した項目だけを反映する操作です。判定は `src/collab/boardYaml.ts` の `planYaml` が受け持ちます。
+
+- 基準版は、YAML を取り出した時点の図（`boardDoc` の JSON）で、SQLite の `yaml_bases` に置きます。保存するのは最後に取り出してから 7 日間、ボードごとに新しい順に 50 件までです（`server/collab/sqliteStore.ts` の `YAML_BASE_MS`・`YAML_BASES_PER_BOARD`）。同じ図を取り出すと、同じ token を返し、期限を数え直します。期限が切れた分は、次にどれかの案件で YAML を取り出したときに消します。
+- 履歴の `revisions` は使いません。YAML を取り出すたびに全員の画面の履歴に出ることと、履歴の間引き（最新の 20 件と 1 日 1 件）で期限が決まらなくなることを避けるためです。
+- token には、案件・ボードとの組み合わせを確かめる値が入っています。基準版を消したあとも、期限切れ（`expired-base`）と、このボードのものでない token（`unknown-base`）を見分けます。
+- 基準版・編集後・今の図を、どれも YAML に書いて読み直した形にそろえてから比べます。YAML で表せない値や丸めた座標は、変更として数えません。
+- 今の図から変えるのは、基準版と編集後で違う項目だけです。位置（x と y）、大きさ（幅と高さ）、線の両端は、それぞれ 1 つの項目として比べます。変更は、画面の編集と同じ `editBetween`・`writeEdit` で書き込みます。文字は、変わった部分だけを Y.Text に入れます。
+- 足した線と、両端か種別を変えた線は、`addLine`・`changeLine` と同じ `signalOfAllowedLine` で確かめます。もとからある線は確かめません。
+- 競合が 1 つでもあれば、`conflict` と、すべての競合（`conflicts`）を返し、何も書き込みません。判定と変更の作成は、SQLite に書き込むトランザクションの中で、開いている文書に対して続けて行います。その間に、ほかの編集は入りません。
+- 保存済みの操作 ID で送り直したときは、基準版の期限が切れていても成功を返します。
 
 ## 配布用のビルド
 
