@@ -7,13 +7,16 @@ import { type SharedBoardInfo, boardLines, boardList, boardNodes, deleteBoard, d
 import { type DeviceLink, linkedTo, shareKey, sharedDevices, writeLink } from './devices';
 import type { BoardEdit } from './edits';
 import { BoardHistory } from './history';
+import type { RestorePlan } from './impact';
 import { type DeviceState, type DeviceStore, type KeptProject, keepCopy, turnedAway, viewed } from './kept';
 import { type BoardParts, SCHEMA, addStartedBoard, boardDoc, projectTitle, renameProject, writeEdit } from './model';
 import { type PictureDevice, projectPictures } from './pictures';
 import { projectPresence } from './presence';
-import { type Role, readAccess, readAnswer, readArrival, readLetGo, readRevised, writeCommit, writeCredential } from './protocol';
+import { type RestoreAnswer, type Role, readAccess, readAnswer, readArrival, readLetGo, readRestoreAnswer, readRevised, writeCommit, writeCredential, writeRestore } from './protocol';
 import { type LinkRefusal, refusalOf, refusalText } from './refusals';
-import { projectRevisions } from './revisions';
+import { planRestore } from './restore';
+import { projectRevisions, restoreFailureText } from './revisions';
+import { uuid } from '../model/ids';
 import type { HeldTexts, TextAt, TextSession } from '../model/target';
 import { holdBoardTexts } from './heldTexts';
 import { typeIntoBoard } from './typing';
@@ -48,6 +51,9 @@ export interface ShareStatus {
 
 /** A Yjs update failing to store is tried again after these waits, the last one repeated. */
 const RETRY_MS = [2_000, 5_000, 10_000, 30_000];
+
+/** How long a restore is waited for: a server of a version before restores never answers one. */
+const RESTORE_MS = 15_000;
 
 /** How far this client can go back and forth through its own edits of a board. */
 export interface Steps {
@@ -173,6 +179,8 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       if (arrived) return pictures.arrived(arrived);
       const revised = readRevised(payload);
       if (revised) return revisions.changed(revised);
+      const restored = readRestoreAnswer(payload);
+      if (restored) return restoring.get(restored.ask)?.(restored);
       const answer = readAnswer(payload);
       if (closed || !answer || !pending.has(answer.op)) return;
       // Not kept to send again: the server would turn it away each time.
@@ -248,6 +256,43 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
     });
   }
 
+  /** The restores asked for and not yet answered. */
+  const restoring = new Map<string, (answer: RestoreAnswer) => void>();
+
+  /** Ask the server for a restore; rejects, in words for the user, when it does not answer. */
+  function askRestore(board: string, revision: string, basis: string): Promise<RestoreAnswer> {
+    return new Promise((resolve, reject) => {
+      if (closed || status.link !== 'online') return reject(new Error('共同編集先に接続していません'));
+      const ask = uuid();
+      const end = (settle: () => void): void => {
+        clearTimeout(timer);
+        waiting.delete(check);
+        restoring.delete(ask);
+        settle();
+      };
+      const unanswered = (): void => end(() => reject(new Error('共同編集先から応答がないため、戻せたかを確認できません。現在の図を確かめてください')));
+      const check = (): void => {
+        if (closed || status.link !== 'online') unanswered();
+      };
+      const timer = setTimeout(unanswered, RESTORE_MS);
+      waiting.add(check);
+      restoring.set(ask, (answer) => {
+        if (answer.type === 'restored') takeInRestore(board, answer.update);
+        end(() => resolve(answer));
+      });
+      provider?.sendStateless(writeRestore({ ask, board, revision, basis }));
+    });
+  }
+
+  /** Put a restore this client asked for on the board as its own edit, a step to undo, already stored. */
+  function takeInRestore(board: string, update: Uint8Array): void {
+    tracked(board)?.history.stopCapturing();
+    draw(board, (tr) => {
+      tr.meta.set(STORED, true);
+      Y.applyUpdate(ydoc, update);
+    });
+  }
+
   function send(op: string, update: Uint8Array): void {
     // Not while the role is unknown: an edit kept on this device goes out only once the server has said, on this connection, that this client edits.
     if (!closed && status.link === 'online' && status.role === 'editor') provider?.sendStateless(writeCommit(op, update));
@@ -264,8 +309,8 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
     retryTimer = setTimeout(sendAll, RETRY_MS[Math.min(retries++, RETRY_MS.length - 1)]);
   }
 
-  ydoc.on('update', (update: Uint8Array, origin: unknown) => {
-    if (origin === drawing || origin === manage || origin instanceof Y.UndoManager) {
+  ydoc.on('update', (update: Uint8Array, origin: unknown, _: Y.Doc, tr: Y.Transaction) => {
+    if (!tr.meta.has(STORED) && (origin === drawing || origin === manage || origin instanceof Y.UndoManager)) {
       const op = names.id();
       pending.set(op, update);
       send(op, update);
@@ -302,11 +347,13 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
 
   /** The board a drawing edit is made on (see draw). */
   const EDITED = Symbol('board edited');
+  /** Marks an edit of this client the server stored before it was made here: it is not sent. */
+  const STORED = Symbol('already stored');
   /** Make an edit of a board as one transaction of this page's drawing, which that board's history alone takes in. */
-  const draw = (board: string, write: () => void): void =>
+  const draw = (board: string, write: (tr: Y.Transaction) => void): void =>
     ydoc.transact((tr) => {
       tr.meta.set(EDITED, board);
-      write();
+      write(tr);
     }, drawing);
 
   /** A drawing edit that is sent as usual, with no board marked for undo (see tracked). */
@@ -334,6 +381,21 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
       async keep(board: string, name: string): Promise<void> {
         await allStored();
         await revisions.keep(board, name);
+      },
+      /** What restoring a board to a state of its history makes of it, every edit made here until now stored; null when the state or the board is gone. */
+      async planRestore(board: string, revision: string): Promise<RestorePlan | null> {
+        await allStored();
+        const then = await revisions.drawing(board, revision);
+        const plan = then && planRestore(ydoc, board, then);
+        return plan && { revision, now: plan.now, then, after: plan.after, basis: plan.basis };
+      },
+      /** Have the server restore a board as planned: 'changed', nothing done, when that is no longer what it would do. A step to undo of this client. */
+      async restore(board: string, { revision, basis }: RestorePlan): Promise<'restored' | 'changed'> {
+        await allStored();
+        const answer = await askRestore(board, revision, basis);
+        if (answer.type === 'restored') return 'restored';
+        if (answer.reason === 'changed') return 'changed';
+        throw new Error(restoreFailureText(answer.reason));
       },
     },
     title: (): string => projectTitle(ydoc),

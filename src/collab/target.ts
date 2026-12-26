@@ -101,6 +101,9 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
     const { role, link } = project.status();
     return role === 'viewer' || link === 'refused';
   };
+  const assertEditable = (): void => {
+    if (looking()) throw new Error(refused() ? TURNED_AWAY : VIEW_ONLY);
+  };
   /** Whether an old state from the history is on screen in place of the board. */
   const viewing = (): boolean => !!host.get().viewing;
   const takes = (what: EditKind): boolean => (board && !looking() ? sharedTakes(what) : emptyTakes(what));
@@ -376,6 +379,14 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
         if (!board || looking()) return host.refuse();
         host.commitOperation();
         await project.revisions.keep(board, name);
+      },
+      async planRestore(id) {
+        assertEditable();
+        return project.revisions.planRestore(board, id);
+      },
+      async restore(plan) {
+        assertEditable();
+        return project.revisions.restore(plan.now.id, plan);
       },
     },
     devices,

@@ -1,7 +1,8 @@
-import { type Connection, type Hocuspocus, Server } from '@hocuspocus/server';
+import { type Connection, type Document, type Hocuspocus, Server } from '@hocuspocus/server';
 import { messageYjsSyncStep1 } from 'y-protocols/sync';
 import * as Y from 'yjs';
-import { type Answer, type LetGo, type Role, readCommit, readCredential, writeAccess, writeAnswer, writeArrival, writeLetGo, writeRevised } from '../../src/collab/protocol';
+import { type Answer, type LetGo, type RestoreAnswer, type RestoreAsked, type Role, readCommit, readCredential, readRestore, writeAccess, writeAnswer, writeArrival, writeLetGo, writeRestoreAnswer, writeRevised } from '../../src/collab/protocol';
+import type { RestoreFailure } from '../../src/collab/revisionProtocol';
 import { type Denial, authenticate, authorize } from './access';
 import { commandRoutes } from './commandRoutes';
 import { pictureRoutes } from './pictureRoutes';
@@ -68,7 +69,8 @@ function watchAccess(hocuspocus: Hocuspocus, store: CollabStore): () => void {
  * pictureRoutes.ts), kept in `pictures`; the clients of a project are told of each new one. A picture
  * no board has used for `keepUnusedMs` is taken off (see pictureSweep.ts). The server takes the
  * boards' history itself, once a board's editing has paused for `settleMs` (see revisionKeeper.ts),
- * and gives it over HTTP (see revisionRoutes.ts); the clients of a project are told of each change of it.
+ * and gives it over HTTP (see revisionRoutes.ts); the clients of a project are told of each change of
+ * it. An editor's client has a board restored from it on its connection, as it commits its edits.
  */
 export function collabServer(store: CollabStore, options: { port: number; address?: string; pictures: PictureStore; keepUnusedMs: number; settleMs?: number }): Server {
   let unwatch = (): void => {};
@@ -78,6 +80,34 @@ export function collabServer(store: CollabStore, options: { port: number; addres
   const keeper = revisionKeeper(store, (project, board) => server.hocuspocus.documents.get(project)?.broadcastStateless(writeRevised(board)), options.settleMs);
   const answerRevisions = revisionRoutes(store, keeper);
   const answerCommands = commandRoutes(store, () => server.hocuspocus);
+
+  function editDenial(connection: Connection): Denial | null {
+    const access = authorize(store, admitted(connection).invite, connection.document.name, 'edit');
+    return access.ok ? null : access.denial;
+  }
+
+  function turnAway(connection: Connection, denial: Exclude<Denial, 'read-only'>): void {
+    if (denial === 'deleted') connection.document.getConnections().forEach((c) => letGo(c, 'deleted'));
+    else letGo(connection, letGoFor(denial));
+  }
+
+  function restore(connection: Connection, document: Document, asked: RestoreAsked): void {
+    const answer = (a: RestoreAnswer): void => connection.sendStateless(writeRestoreAnswer(a));
+    const refuse = (reason: RestoreFailure): void => answer({ type: 'unrestored', ask: asked.ask, reason });
+    let outcome;
+    try {
+      outcome = keeper.restore(document.name, document, asked, () => editDenial(connection));
+    } catch (e) {
+      console.error(`[keito-collab] ${document.name}: board ${asked.board} not restored: ${e instanceof Error ? e.message : String(e)}`);
+      return refuse('failed');
+    }
+    if (outcome === 'read-only' || outcome === 'missing' || outcome === 'changed') return refuse(outcome);
+    if (typeof outcome === 'string') return turnAway(connection, outcome);
+    document.flush();
+    answer({ type: 'restored', ask: asked.ask, update: outcome });
+    Y.applyUpdate(document, outcome, { source: 'local' });
+  }
+
   const server: Server = new Server({
     port: options.port,
     address: options.address,
@@ -117,6 +147,8 @@ export function collabServer(store: CollabStore, options: { port: number; addres
     },
 
     async onStateless({ connection, document, documentName, payload }) {
+      const asked = readRestore(payload);
+      if (asked) return restore(connection, document, asked);
       const commit = readCommit(payload);
       if (!commit) return;
       const answer = (a: Answer): void => connection.sendStateless(writeAnswer(a));
@@ -132,18 +164,14 @@ export function collabServer(store: CollabStore, options: { port: number; addres
       let stored;
       try {
         // Checked as the edit is stored, not as the client was let in: an invite revoked since lets nothing more in.
-        stored = store.commit(documentName, commit.op, commit.update, () => {
-          const access = authorize(store, admitted(connection).invite, documentName, 'edit');
-          return access.ok ? null : access.denial;
-        });
+        stored = store.commit(documentName, commit.op, commit.update, () => editDenial(connection));
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
         console.error(`[keito-collab] ${documentName}: edit ${commit.op} not stored: ${reason}`);
         return answer({ type: 'failed', op: commit.op, reason });
       }
       if (stored === 'read-only' || stored === 'mismatch') return answer({ type: 'refused', op: commit.op, reason: stored });
-      if (stored === 'deleted') return document.getConnections().forEach((c) => letGo(c, 'deleted'));
-      if (stored !== 'stored' && stored !== 'known') return letGo(connection, letGoFor(stored));
+      if (stored !== 'stored' && stored !== 'known') return turnAway(connection, stored);
       // Not applied before it is stored: another editor would see it, and an edit made over it
       // would be stored without it, which the project could not take in after a restart.
       Y.applyUpdate(document, commit.update, { source: 'local' });

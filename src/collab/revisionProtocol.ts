@@ -4,6 +4,9 @@ import { type Refusal, httpAddress } from './protocol';
 /** Why the server does not give or keep a state of a board's history: a denial of the invite, or `missing` (no such board or state), `malformed` (no name to keep it under), `failed` (nothing could be read or stored). */
 export type RevisionFailure = Refusal | 'read-only' | 'missing' | 'malformed' | 'method' | 'failed';
 
+/** Why the server does not restore a board to a state of its history (see protocol.ts): as above, or `changed`, the board, or what would become of it, is no longer what the user was shown. */
+export type RestoreFailure = RevisionFailure | 'changed';
+
 export type RevisionList = { ok: true; revisions: Revision[] };
 export type RevisionDrawing = { ok: true; drawing: Doc };
 export type RevisionKept = { ok: true; revision: Revision };

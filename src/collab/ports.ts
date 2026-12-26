@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import type { Port } from '../model/types';
 import type { Items } from './edits';
-import { type TextPlace, type YMap, readInOrder, setEach, textOf, writeItems } from './entries';
+import { type TextPlace, type YMap, arrange, readInOrder, setEach, textOf, writeItems } from './entries';
 
 /**
  * A device's ports as the project holds them (see nodes.ts for the device):
@@ -47,4 +47,10 @@ export function putPorts(node: YMap, ports: Port[]): void {
 export function writePorts(node: YMap, edit: Items<Port>): void {
   const ports = node.get('ports');
   if (ports instanceof Y.Map) writeItems(ports as YMap, edit, setEach, putPort);
+}
+
+/** Put a device's ports in the order of `ids`, which names each of them. */
+export function arrangePorts(node: YMap, ids: readonly string[]): void {
+  const ports = node.get('ports');
+  if (ports instanceof Y.Map) arrange(ports as YMap, ids);
 }
