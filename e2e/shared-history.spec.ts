@@ -131,3 +131,37 @@ test('a picture only the history still had is shown again once its state is rest
   await expect(picture(editor)).toHaveCount(1);
   await expect(picture(await open(browser))).toHaveCount(1);
 });
+
+test('a question about restoring goes away with the board someone else deletes, and is not asked of the next state opened', async ({ browser }) => {
+  const [editor, other] = [await open(browser), await open(browser)];
+  const tabs = (page: Page) => page.locator('.board-tabs .board-tab:not(.add)');
+  const keep = async (name: string): Promise<void> => {
+    await editor.locator('.revisions h4 button', { hasText: '名前を付けて残す' }).click();
+    await editor.locator('.rev-form input').fill(name);
+    await editor.locator('.rev-form input').press('Enter');
+    await expect(editor.locator('.rev.named', { hasText: name })).toHaveCount(1);
+  };
+  const look = (name: string) => editor.locator('.rev.named', { hasText: name }).getByRole('button', { name: '開く' }).click();
+  await keep('提出');
+  await editor.locator('.board-tab.add').click();
+  await editor.locator('.new-board .kind-card', { hasText: '自由ボード' }).click();
+  await editor.locator('.new-board input').fill('照明');
+  await editor.locator('.new-board input').press('Enter');
+  await expect(tabs(editor)).toHaveCount(2);
+  await expect(editor.locator('.rev.named')).toHaveCount(0);
+  await keep('客席案');
+
+  await tabs(editor).filter({ hasText: '配置' }).click();
+  await look('提出');
+  await expect(editor.locator('.rev-banner')).toContainText('「提出」を表示中');
+  await editor.locator('.rev-banner button', { hasText: 'この時点に戻す' }).click();
+  await expect(editor.locator('.modal.compare')).toBeVisible();
+  other.on('dialog', (d) => void d.accept());
+  await other.locator('.topbar button', { hasText: 'ボードを削除' }).click();
+  await expect(tabs(editor)).toHaveText(['照明']);
+  await expect(editor.locator('.modal.compare')).toHaveCount(0);
+
+  await look('客席案');
+  await expect(editor.locator('.rev-banner')).toContainText('「客席案」を表示中');
+  await expect(editor.locator('.modal.compare')).toHaveCount(0);
+});

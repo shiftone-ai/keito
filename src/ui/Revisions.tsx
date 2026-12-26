@@ -338,12 +338,14 @@ function Restore({ entry, onClose }: { entry: Revision; onClose: () => void }) {
 /** Shown across the top of the board while an older state is open. */
 export function RevisionBanner() {
   const viewing = useStore((s) => s.viewing);
+  return viewing && <Viewing entry={viewing.entry} />;
+}
+
+function Viewing({ entry }: { entry: Revision }) {
   const shared = useStore((s) => !!s.collab);
   const looking = useStore(projectLookingOnly);
   const [comparing, setComparing] = useState(false);
   const [restoring, setRestoring] = useState(false);
-  if (!viewing) return null;
-  const { entry } = viewing;
   const st = useStore.getState;
   return (
     <div className="rev-banner">
