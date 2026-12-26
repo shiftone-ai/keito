@@ -114,6 +114,18 @@ function readEdited(yaml: string, base: Doc, was: Doc, newId: () => string): Doc
   }
 }
 
+interface Row {
+  id: string;
+  at: string;
+  fields: Fields;
+}
+
+const rowsOf = (root: Fields, section: string): Row[] =>
+  ((root[section] ?? []) as Fields[]).map((fields, i) => {
+    const id = String(fields.id ?? '').trim();
+    return { id: id.replace(/\./g, '_'), at: id ? `${section}.${id}` : `${section}[${i}]`, fields };
+  });
+
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const byId = <T extends { id: string }>(list: readonly T[]): Map<string, T> => new Map(list.map((x) => [x.id, x]));
 const idsOf = (list: readonly { id: string }[]): string[] => list.map((x) => x.id);
@@ -121,7 +133,8 @@ const pick = (x: object, keys: readonly string[]): unknown[] => keys.map((key) =
 
 const SECTION: Record<Node['type'], string> = { device: 'devices', shape: 'shapes', sticky: 'shapes', text: 'shapes', junction: 'junctions', legend: 'legends', sequence: 'sequences', image: 'images', frame: 'areas' };
 const placeOf = (n: Node): string => `${SECTION[n.type]}.${isFrame(n) ? n.text : n.id}`;
-const linePlaceOf = (e: Edge): string => `${e.signal === 'flow' ? 'flows' : 'cables'}.${e.id}`;
+const lineSectionOf = (e: Edge): string => (e.signal === 'flow' ? 'flows' : 'cables');
+const linePlaceOf = (e: Edge): string => `${lineSectionOf(e)}.${e.id}`;
 
 function writtenAs(type: Node['type'] | 'line', key: string): string {
   if (key === 'signal') return 'type';
@@ -149,10 +162,15 @@ interface Three<T> {
   now: T;
 }
 
-/** What a board's YAML makes of the board: the drawing but for the texts typed by hand of what is there already, and those texts, each on its own. */
+/**
+ * What a board's YAML makes of the board: the drawing but for the texts typed by hand of what is
+ * there already, and those texts, each on its own. `joined`: the lines it adds or gives other ends
+ * or another signal, each with its place in the YAML; whether the board allows them is the caller's to tell.
+ */
 export interface YamlEdit {
   drawing: Doc;
   texts: [TextAt, string][];
+  joined: { line: Edge; at: string }[];
 }
 
 /**
@@ -168,6 +186,11 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     const read = asRead(base);
     return [read, readEdited(yaml, base, read, newPortId), asRead(now)];
   });
+  const root = parse(yaml) as Fields;
+  const nameless = rowsOf(root, 'devices').find(({ id, fields }) => fields.name == null && was.nodes.some((n) => n.id === id));
+  if (nameless) throw new CommandRefusal('required', `command.yaml.${nameless.at}.name`);
+  const newPicture = rowsOf(root, 'images').find(({ id }) => !was.nodes.some((n) => n.type === 'image' && n.id === id));
+  if (newPicture) throw new CommandRefusal('unsupported', `command.yaml.${newPicture.at}.src`);
   const conflicts: Conflict[] = [];
   const texts: YamlEdit['texts'] = [];
 
@@ -221,6 +244,18 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     return ordered(idsOf(base), idsOf(yaml), left(now), new Set(idsOf(added)), at, left(held)).map((id) => all.get(id)!);
   }
 
+  function arrangedPorts({ base, yaml, now }: Three<readonly Port[]>, held: readonly Port[], { removed, added }: { removed: ReadonlySet<string>; added: readonly Port[] }, place: string): Port[] {
+    const all = byId([...held, ...added]);
+    const left = (list: readonly Port[]): string[] => idsOf(list).filter((id) => !removed.has(id));
+    const order = (['left', 'right'] as const).reduce((ids, side) => {
+      const [b, e, n] = [base, yaml, now].map((ports) => ports.filter((p) => p.side === side));
+      const before = new Set(idsOf(b));
+      const come = new Set(idsOf(e).filter((id) => all.has(id) && !before.has(id)));
+      return ordered(idsOf(b), idsOf(e), left(n), come, `${place}.${side === 'left' ? 'in' : 'out'}`, ids);
+    }, left(held));
+    return order.map((id) => all.get(id)!);
+  }
+
   function changeDevice(three: Three<DeviceNode>, current: DeviceNode): DeviceNode {
     const { base: b, yaml: e, now: n } = three;
     const place = placeOf(e);
@@ -237,7 +272,7 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
       if (typeof name === 'string') texts.push([{ id: e.id, field: 'port', port: port.now.id }, name]);
       now.set(port.now.id, { ...now.get(port.now.id)!, ...set });
     });
-    return { ...current, ports: arranged({ base: b.ports, yaml: e.ports, now: n.ports }, [...now.values()], changed, `${place}.ports`) };
+    return { ...current, ports: arrangedPorts({ base: b.ports, yaml: e.ports, now: n.ports }, [...now.values()], changed, place) };
   }
 
   function changeRows({ base: b, yaml: e, now: n }: Three<LegendNode>): void {
@@ -266,17 +301,20 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
   if (picture) throw new CommandRefusal('unsupported', `command.yaml.${placeOf(picture)}.src`);
 
   const lines = byId(now.edges);
+  const joined = new Set<string>();
   const lineShown = (doc: Doc, x: object, key: string): unknown => (ENDS.includes(key) ? { from: refOf(doc, (x as Edge).from), to: refOf(doc, (x as Edge).to) } : (x as Fields)[key]);
   const changedLines = things(was.edges, edited.edges, seen.edges, linePlaceOf, taken, (three) => {
     const { label, note, ...set } = changes(three, (key) => `${linePlaceOf(three.base)}.${writtenAs('line', key)}`, (key) => ONE_ITEM[key] ?? [key], lineShown);
     if (typeof label === 'string') texts.push([{ id: three.yaml.id, field: 'label' }, label]);
     if (typeof note === 'string') texts.push([{ id: three.yaml.id, field: 'note' }, note]);
+    if (['from', 'to', 'signal'].some((key) => key in set)) joined.add(three.yaml.id);
     const asTurned = TURNED_ROUND_ON_READING.some((key) => key in set) ? Object.fromEntries(TURNED_ROUND_ON_READING.map((key) => [key, (three.now as unknown as Fields)[key]])) : {};
     lines.set(three.yaml.id, { ...lines.get(three.yaml.id)!, ...asTurned, ...set });
   });
 
   const kept = now.nodes.filter((n) => !changedNodes.removed.has(n.id)).map((n) => nodes.get(n.id)!);
   const [areas, others] = [changedNodes.added.filter(isFrame), changedNodes.added.filter((n) => !isFrame(n))];
+  for (const { id } of changedLines.added) joined.add(id);
   const drawing: Doc = {
     ...now,
     nodes: [...areas, ...kept, ...others],
@@ -304,5 +342,11 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
   }
 
   if (conflicts.length) throw new CommandRefusal('conflict', 'command.yaml', { conflicts });
-  return { drawing: { ...drawing, listOrder }, texts };
+  const placeInYaml = new Map(
+    ['cables', 'flows'].flatMap((section) => {
+      const rows = rowsOf(root, section);
+      return edited.edges.filter((e) => lineSectionOf(e) === section).map((e, i) => [e.id, rows[i].at] as const);
+    }),
+  );
+  return { drawing: { ...drawing, listOrder }, texts, joined: drawing.edges.filter((e) => joined.has(e.id)).map((line) => ({ line, at: placeInYaml.get(line.id)! })) };
 }

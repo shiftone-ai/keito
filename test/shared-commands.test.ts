@@ -435,4 +435,36 @@ describe('a shared board as YAML edited away from it', () => {
     const answers = await Promise.all([yaml.replace(/^title: .*$/m, 'title: 別名'), yaml.replace('name: メインPC', 'name: メインPC\n    shared: key'), `${yaml}cables: none\n`].map((edited) => apply(edited)));
     expect(answers.map((r) => [r.answer.reason, r.answer.at])).toEqual([['unsupported', 'command.yaml.title'], ['unsupported', expect.stringMatching(/\.shared$/)], ['malformed', 'command.yaml']]);
   });
+
+  it('refuses a line added or changed to one the board does not allow, naming it, and leaves alone one there already', async () => {
+    const a = await editor();
+    const [pc, monitor] = [await saved({ type: 'addDevice', device: { ...PC, ports: [...PC.ports, { name: 'LAN', side: 'left', signal: 'lan' }] } }), await saved({ type: 'addDevice', device: MONITOR })];
+    await until(() => !!a.device(monitor), 5_000, 'the devices to reach the editor');
+    a.s().mutate((d) => ({
+      ...d,
+      nodes: [...d.nodes, { id: 'key', type: 'legend', x: 0, y: 900, w: 200, h: 64, text: '凡例' }],
+      edges: [...d.edges, { id: 'old', from: { node: pc, port: 'p1' }, to: { node: monitor, side: 'top' }, signal: 'video', label: '', note: '', length: null, arrow: 'none' }],
+    }));
+    await a.stored();
+    const yaml = await yamlNow();
+    const withCable = (cable: string): string => yaml.replace('cables:\n', `cables:\n  - { ${cable} }\n`);
+    const refused = await Promise.all(
+      [
+        withCable(`id: loop, from: ${pc}.HDMI, to: ${pc}.LAN`),
+        withCable(`id: legend, from: ${pc}.HDMI, to: key`),
+        withCable(`from: ${pc}.HDMI, to: ${monitor}, toSide: top`),
+        yaml.replace('type: video', 'type: lan'),
+        yaml.replace(`to: ${monitor}\n`, 'to: key\n'),
+      ].map((edited) => apply(edited)),
+    );
+    expect(refused.map((r) => [r.answer.reason, r.answer.at])).toEqual([
+      ['invalid', 'command.yaml.cables.loop.to'],
+      ['invalid', 'command.yaml.cables.legend.to'],
+      ['invalid', 'command.yaml.cables[0].to.port'],
+      ['invalid', 'command.yaml.cables.old.to.port'],
+      ['invalid', 'command.yaml.cables.old.to'],
+    ]);
+    expect((await apply(yaml.replace('type: video', 'type: video\n    length: 5'))).code).toBe(0);
+    expect((await boardNow()).edges).toEqual([expect.objectContaining({ id: 'old', length: 5 })]);
+  });
 });

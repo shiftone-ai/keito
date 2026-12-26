@@ -27,6 +27,8 @@ apply は、YAML の base が示す時点の図、直した YAML、今の図を�
   - base がない YAML（no-base）、このボードのものでない base（unknown-base）、期限が切れた base（expired-base）は反映しません。
     base は、7 日のあいだ、ボードごとに新しい順に 50 件まで使えます。
   - 反映できなかったときと、反映したあとに続けて直すときは、yaml でもう一度取り出してから直します。
+    取り出し直さずに同じ YAML をもう一度 apply すると、id を書かずに足した要素が、もう一度追加されます
+    （--op に同じ操作 ID を渡した送り直しでは、追加されません）。
   - title・kind・colors などボードの設定、機材の shared・runsOn は変えられません（unsupported）。shared・runsOn は edit で変えます。
 
 操作（id は show で確かめます。追加したものの id は、結果の added に出ます）:

@@ -30,7 +30,7 @@ describe('a shared board as YAML', () => {
   it('changes nothing of the board when nothing of the YAML was, whatever others changed', () => {
     const base = board();
     const now = { ...base, nodes: base.nodes.map((n) => ({ ...n, x: n.x + 50 })), edges: base.edges.slice(1) };
-    expect(plan(writeBoardYaml(base, 'base'), base, now)).toEqual({ drawing: { ...now, listOrder: {} }, texts: [] });
+    expect(plan(writeBoardYaml(base, 'base'), base, now)).toEqual({ drawing: { ...now, listOrder: {} }, texts: [], joined: [] });
   });
 
   it('keeps the ids of a port and an area renamed, and puts a new port and a cable where the YAML lists them', () => {
@@ -58,5 +58,37 @@ describe('a shared board as YAML', () => {
     const { drawing } = plan(edited, base);
     const labelOf = (yaml: string, doc: Doc) => fromYaml(yaml, doc).edges.find((e) => e.id === 'e1')?.labelAt;
     expect(labelOf(writeBoardYaml(drawing, 'base'), drawing)).toBe(labelOf(edited, base));
+  });
+
+  it('puts a new port where the YAML lists it among those of its side, however the two sides are mixed on the board', () => {
+    const doc = fromYaml('devices: [{ id: a, name: A, in: [IN1:lan, IN2:lan], out: [OUT1:lan, OUT2:lan], pos: [0, 0] }]', blank());
+    const [a] = doc.nodes as DeviceNode[];
+    const [in1, in2, out1, out2] = a.ports;
+    const base = { ...doc, nodes: [{ ...a, ports: [in1, out1, out2, in2] }] };
+    const { drawing } = plan(writeBoardYaml(base, 'base').replace('OUT1:lan', 'NEW:lan, OUT1:lan'), base);
+    const { ports } = drawing.nodes[0] as DeviceNode;
+    expect(['left', 'right'].map((side) => ports.filter((p) => p.side === side).map((p) => p.name))).toEqual([['IN1', 'IN2'], ['NEW', 'OUT1', 'OUT2']]);
+  });
+
+  it('tells of a port moved to the other side that someone else took off', () => {
+    const base = board();
+    const now = { ...base, nodes: base.nodes.map((n) => (n.id === 'a' && n.type === 'device' ? { ...n, ports: n.ports.filter((p) => p.name !== 'HDMI') } : n)), edges: base.edges.filter((e) => e.id !== 'e1') };
+    const yaml = writeBoardYaml(base, 'base').replace(', HDMI:video', '').replace('in: [ LAN:lan', 'in: [ HDMI:video, LAN:lan');
+    expect(() => plan(yaml, base, now)).toThrow('conflict: command.yaml');
+  });
+
+  it('refuses a picture the state edited from does not have, with or without its data', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    const refusal = (image: string) => expect(() => plan(`${yaml}images:\n  - ${image}\n`, base));
+    refusal('{ id: logo, name: ロゴ }').toThrow('unsupported: command.yaml.images.logo.src');
+    refusal('{ name: ロゴ }').toThrow('unsupported: command.yaml.images[0].src');
+    refusal('{ id: logo, src: "data:image/png;base64,AA==" }').toThrow('unsupported: command.yaml.images.logo.src');
+  });
+
+  it('refuses a device already there left without a name', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    for (const name of ['', '    name:\n', '    name: ""\n']) expect(() => plan(yaml.replace('    name: A\n', name), base)).toThrow('required: command.yaml.devices.a.name');
   });
 });
