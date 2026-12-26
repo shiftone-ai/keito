@@ -202,8 +202,9 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
   function otherBoards(was: Doc[]): Doc[] {
     const before = new Map(was.map((d) => [d.id, d]));
     const now = project.boards().flatMap((b) => {
-      const doc = b.id === board ? null : project.board(b.id);
-      if (!doc) return [];
+      const held = b.id === board ? null : project.board(b.id);
+      if (!held) return [];
+      const doc = fitLegends(held);
       const old = before.get(b.id);
       return [old && sameBoard(old, doc) ? old : doc];
     });
