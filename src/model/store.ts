@@ -5,6 +5,7 @@ import type { PictureDevice, SharedPictures } from '../collab/pictures';
 import type { EditKind } from '../collab/scope';
 import type { Me } from '../collab/me';
 import type { Peer } from '../collab/presence';
+import { type RestorePlan, restoreImpact } from '../collab/impact';
 import type { BoardRevisions } from '../collab/revisions';
 import type { BoardManagement } from '../collab/tabs';
 import { type Carried, carryPictures, lostWhy, pictureOf, withCarried } from '../collab/carry';
@@ -993,6 +994,20 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function loadState(id: string): Promise<Doc | null> {
     if (target.revisions) return target.revisions.load(id);
     return backend ? backend.loadRevision(useStore.getState().doc.id, id) : null;
+  }
+
+  /** What restoring the shared board on screen to a state of its history does (see SharedHistory). */
+  const planRestore = async (id: string): Promise<RestorePlan | null> => (await target.revisions?.planRestore(id)) ?? null;
+
+  /** Restore the shared board on screen as planned, and show it (see SharedHistory). */
+  async function restoreShared(plan: RestorePlan): Promise<'restored' | 'changed'> {
+    const outcome = await target.revisions!.restore(plan);
+    if (outcome === 'changed' || !active()) return outcome;
+    const { viewing, exitRevision } = useStore.getState();
+    if (viewing?.entry.id === plan.revision) exitRevision();
+    const { orphaned } = restoreImpact(plan);
+    say(`この時点に戻しました（⌘Z で戻せます）${orphaned.length ? `。共有機材がすでにないため、関連が外れた機材: ${orphaned.join('、')}` : ''}`);
+    return outcome;
   }
 
   /**
@@ -2110,12 +2125,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, dispose, onOperation, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, planRestore, restoreShared, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, planRestore, restoreShared, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;

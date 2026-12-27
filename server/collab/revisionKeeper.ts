@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { boardList } from '../../src/collab/boards';
 import { boardDoc, observeBoards } from '../../src/collab/model';
+import { planRestore } from '../../src/collab/restore';
 import { SETTLE_MS, entryFor, fingerprint, thin } from '../../src/model/history';
+import type { RestoreAsked } from '../../src/collab/protocol';
 import type { Doc, Revision } from '../../src/model/types';
-import type { CollabStore } from './store';
+import type { CollabStore, KeptState } from './store';
 
 /**
  * The history of the shared projects' boards, taken by the server alone, by the rules of a board of
@@ -28,6 +30,12 @@ export function revisionKeeper(store: CollabStore, kept: (project: string, board
     }
   }
 
+  function stateAfter(project: string, list: readonly Revision[], doc: Doc, extra: Partial<Revision>): KeptState {
+    const last = list.at(-1);
+    const entry = entryFor(doc, last ? store.revision(project, doc.id, last.id) : null, randomUUID(), extra);
+    return { entry, drawing: doc, drop: thin([...list, entry]).drop };
+  }
+
   function keep<R extends string>(project: string, doc: Doc, name: string | undefined, refusal: () => R | null): Revision | 'deleted' | R {
     const list = store.revisions(project, doc.id);
     const last = list.at(-1);
@@ -39,8 +47,9 @@ export function revisionKeeper(store: CollabStore, kept: (project: string, board
       entry = { ...same, name };
       outcome = store.nameRevision(project, same.id, name!, refusal);
     } else {
-      entry = entryFor(doc, last ? store.revision(project, doc.id, last.id) : null, randomUUID(), { source: 'auto', ...(name ? { name } : {}) });
-      outcome = store.addRevision(project, doc.id, { entry, drawing: doc, drop: thin([...list, entry]).drop }, refusal);
+      const state = stateAfter(project, list, doc, { source: 'auto', ...(name ? { name } : {}) });
+      entry = state.entry;
+      outcome = store.addRevision(project, doc.id, state, refusal);
     }
     if (outcome !== 'stored') return outcome;
     kept(project, doc.id);
@@ -92,6 +101,35 @@ export function revisionKeeper(store: CollabStore, kept: (project: string, board
     name<R extends string>(project: string, board: string, name: string, refusal: () => R | null): Revision | 'missing' | 'deleted' | R {
       const doc = storedBoard(project, board);
       return doc ? keep(project, doc, name, refusal) : 'missing';
+    },
+
+    /**
+     * Store the edit that restores a board of an open project to a state of its history, keeping the
+     * board as it is in the history first; returns the edit, for the caller to put in `document`.
+     * 'changed' once the board, or what would become of it, is not what `basis` stands for.
+     */
+    restore<R extends string>(project: string, document: Y.Doc, { board, revision, basis }: Omit<RestoreAsked, 'ask'>, refusal: () => R | null): Uint8Array | 'missing' | 'changed' | 'deleted' | R {
+      let update: Uint8Array | null = null;
+      let replaced: KeptState | null = null;
+      const outcome = store.restoreBoard(
+        project,
+        board,
+        () => {
+          const then = store.revision(project, board, revision);
+          const plan = then && planRestore(document, board, then);
+          if (!plan) return 'missing';
+          if (plan.basis !== basis) return 'changed';
+          const list = store.revisions(project, board);
+          const name = list.find((r) => r.id === revision)?.name ?? 'この時点';
+          if (list.at(-1)?.hash !== fingerprint(plan.now)) replaced = stateAfter(project, list, plan.now, { source: 'restore', summary: `${name}に戻す前` });
+          update = plan.update;
+          return { update, replaced };
+        },
+        refusal,
+      );
+      if (outcome !== 'stored') return outcome;
+      if (replaced) kept(project, board);
+      return update!;
     },
 
     stop(): void {

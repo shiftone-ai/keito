@@ -4,8 +4,9 @@ import type { Document, Hocuspocus } from '@hocuspocus/server';
 import * as Y from 'yjs';
 import { writeBoardYaml } from '../../src/collab/boardYaml';
 import { boardList } from '../../src/collab/boards';
-import { type Command, CommandRefusal, addedId, readCommand, writeCommand } from '../../src/collab/commands';
+import { CommandRefusal, addedId, readCommand, writeCommand } from '../../src/collab/commands';
 import { SCHEMA, boardDoc, projectTitle } from '../../src/collab/model';
+import { onCopy } from '../../src/collab/onCopy';
 import { type CommandAnswer, type CommandFailure, type ProjectAnswer, type YamlAnswer, projectOfPath, yamlOfPath } from '../../src/collab/commandProtocol';
 import type { RefusalDetail } from '../../src/collab/commandRefusal';
 import { type Denial, type Need, authenticate, authorize } from './access';
@@ -48,19 +49,6 @@ function repeatableUuid(project: string, op: string): string {
   b[6] = (b[6] & 0x0f) | 0x80;
   b[8] = (b[8] & 0x3f) | 0x80;
   return b.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-}
-
-function editOnCopy(document: Y.Doc, command: Command, uuid: string): Uint8Array {
-  const draft = new Y.Doc();
-  try {
-    let edit = Y.encodeStateAsUpdate(draft);
-    Y.applyUpdate(draft, Y.encodeStateAsUpdate(document));
-    draft.on('update', (update: Uint8Array) => (edit = update));
-    draft.transact(() => writeCommand(draft, command, uuid));
-    return edit;
-  } finally {
-    draft.destroy();
-  }
 }
 
 /**
@@ -122,7 +110,7 @@ export function commandRoutes(store: CollabStore, hocuspocus: () => Hocuspocus) 
         const access = accessOf(request, project, 'edit');
         return access.ok ? null : access.denial;
       };
-      const stored = store.command(project, op, withKeysSorted(sent?.command), () => (update = editOnCopy(document, command, uuid)), denial);
+      const stored = store.command(project, op, withKeysSorted(sent?.command), () => (update = onCopy(document, (copy) => writeCommand(copy, command, uuid)).update), denial);
       if (stored === 'stored' && update) Y.applyUpdate(document, update, { source: 'local' });
       return stored;
     });
