@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { type BoardKind, KINDS, KIND_ORDER } from '../model/kinds';
 import { deletedBoards, restoreBoard, startBoard, useStore } from '../model/store';
-import { type BoardInfo, type TrashedBoard, unreadableBoards } from '../platform/storage';
+import type { BoardInfo, TrashedBoard } from '../platform/storage';
 import { composing } from './keys';
 import { SharedProjectBoards } from './SharedBoards';
+import { UnreadableBoards } from './UnreadableBoards';
 
 /** The boards window opens on the list, or straight on the form for a new board. */
 let startWithForm = false;
@@ -64,39 +65,6 @@ function Trash({ done }: { done: () => void }) {
         ))}
       </div>
     </>
-  );
-}
-
-function UnreadableBoards() {
-  const boards = useStore((s) => s.boards);
-  const shared = useStore((s) => !!s.collab);
-  const [folders, setFolders] = useState<string[]>([]);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let stale = false;
-    unreadableBoards().then(
-      (found) => {
-        if (stale) return;
-        setFolders(found);
-        setError('');
-      },
-      (e: unknown) => {
-        if (!stale) setError(e instanceof Error ? e.message : String(e));
-      },
-    );
-    return () => void (stale = true);
-  }, [boards]);
-  if (error) return <p className="error unreadable">読み込めないボードを確認できませんでした: {error}</p>;
-  if (!folders.length) return null;
-  return (
-    <div className="error unreadable" role="status">
-      {shared && 'この端末に、'}読み込めないボードが {folders.length} 件あります（フォルダ名）
-      <ul>
-        {folders.map((folder) => (
-          <li key={folder}>{folder}</li>
-        ))}
-      </ul>
-    </div>
   );
 }
 
