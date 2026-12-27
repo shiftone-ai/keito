@@ -41,6 +41,7 @@ function flaky(board: Doc) {
       kept.set(doc.id, doc);
     },
     remove: async () => {},
+    unreadable: async () => [],
     trash: async () => [],
     restore: async () => '',
     putAsset: async (_, d) => d,

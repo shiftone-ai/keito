@@ -142,13 +142,14 @@ export function keitoBoards(root = boardsRoot()): Plugin {
         return void res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }));
       }
     }
-    if (parts[0] !== 'api' || parts[1] !== 'boards') return next();
     const send = (status: number, body?: unknown, type = 'application/json') => {
       res.statusCode = status;
       res.setHeader('Content-Type', type);
       res.setHeader('Cache-Control', 'no-store');
       res.end(body === undefined ? '' : Buffer.isBuffer(body) ? body : JSON.stringify(body));
     };
+    if (parts[0] === 'api' && parts[1] === 'unreadable' && parts.length === 2) return req.method === 'GET' ? send(200, boards.unreadable()) : send(405);
+    if (parts[0] !== 'api' || parts[1] !== 'boards') return next();
     try {
       const [, , id, sub, name] = parts;
       if (!id) {

@@ -241,21 +241,23 @@ impl Store {
         dir.and_then(|d| read_json(&d.join("board.json"))).map(|v| serial_of(&v)).unwrap_or(0)
     }
 
+    fn info_at(dir: &Path) -> Option<BoardInfo> {
+        let file = dir.join("board.json");
+        let v = read_json(&file)?;
+        let id = v.get("id")?.as_str()?.to_string();
+        let folder = dir.file_name()?.to_str()?.to_string();
+        Some(BoardInfo { id, title: str_of(&v, &["meta", "title"]).unwrap_or(folder), updated: mtime_ms(&file), project: str_of(&v, &["meta", "project"]), kind: str_of(&v, &["kind"]) })
+    }
+
     /// Every readable board, the most recently written first; one that cannot be read is skipped.
     pub fn list(&self) -> Vec<BoardInfo> {
-        let mut out: Vec<BoardInfo> = self
-            .dirs()
-            .into_iter()
-            .filter_map(|d| {
-                let file = d.join("board.json");
-                let v = read_json(&file)?;
-                let id = v.get("id")?.as_str()?.to_string();
-                let folder = d.file_name()?.to_str()?.to_string();
-                Some(BoardInfo { id, title: str_of(&v, &["meta", "title"]).unwrap_or(folder), updated: mtime_ms(&file), project: str_of(&v, &["meta", "project"]), kind: str_of(&v, &["kind"]) })
-            })
-            .collect();
+        let mut out: Vec<BoardInfo> = self.dirs().iter().filter_map(|d| Self::info_at(d)).collect();
         out.sort_by(|a, b| b.updated.partial_cmp(&a.updated).unwrap_or(std::cmp::Ordering::Equal));
         out
+    }
+
+    pub fn unreadable(&self) -> Vec<String> {
+        self.dirs().iter().filter(|d| Self::info_at(d).is_none()).filter_map(|d| Some(d.file_name()?.to_str()?.to_string())).collect()
     }
 
     /// The board as stored, or None when there is none (or its file cannot be read as JSON).
@@ -475,6 +477,26 @@ mod tests {
         assert_eq!(t.len(), 1);
         assert_eq!(s.restore(&t[0].key).unwrap(), "aaa111");
         assert_eq!(s.list().len(), 1);
+    }
+
+    #[test]
+    fn names_the_folders_of_boards_that_cannot_be_read() {
+        let s = temp();
+        s.write(board("aaa111", "配置図"), None).unwrap();
+        let broken = [("系統図__bbb222", r#"{ "id": "bbb222", "#), ("配線図__ccc333", r#"{ "version": 1 }"#)];
+        for (folder, text) in broken {
+            fs::create_dir(s.root.join(folder)).unwrap();
+            fs::write(s.root.join(folder).join("board.json"), text).unwrap();
+        }
+        fs::create_dir(s.root.join("資料")).unwrap();
+
+        let mut unreadable = s.unreadable();
+        unreadable.sort();
+        assert_eq!(unreadable, broken.map(|(folder, _)| folder));
+        assert_eq!(s.list().into_iter().map(|b| b.id).collect::<Vec<_>>(), ["aaa111"]);
+        for (folder, text) in broken {
+            assert_eq!(fs::read_to_string(s.root.join(folder).join("board.json")).unwrap(), text);
+        }
     }
 
     #[test]

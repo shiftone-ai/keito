@@ -142,6 +142,7 @@ pub fn run() {
             commands::boards_folder,
             commands::set_boards_folder,
             commands::list_boards,
+            commands::unreadable_boards,
             commands::load_board,
             commands::save_board,
             commands::remove_board,
