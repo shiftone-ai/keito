@@ -485,7 +485,7 @@ describe('a shared board as YAML edited away from it', () => {
     expect((await apply(yaml, { board })).answer).toMatchObject({ ok: true });
     const edited = yaml.replace('name: アプリ', 'name: 配信').replace('text: 付箋', 'text: 済み\n    done: true').replace('映像', '画').replace('A -> B: x', 'A -> B: y').replace('title: 凡例', 'title: 線');
     expect((await apply(edited, { board })).answer).toMatchObject({ ok: true });
-    expect((await boardNow(board)).nodes.map((n) => n.text).sort()).toEqual(['A -> B: y', '室', '済み', '線', '見出し', '配信'].sort());
+    expect((await boardNow(board)).nodes.map((n) => n.text).sort()).toEqual(['A -> B: y\n', '室', '済み', '線', '見出し', '配信'].sort());
     expect(deviceIn(await boardNow(board), app)).toMatchObject({ host: 'メインPC', ip: '10.0.0.1' });
   });
 

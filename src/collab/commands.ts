@@ -4,7 +4,7 @@ import { junctionSignal } from '../model/presets';
 import { currentSignal, isSignal } from '../model/signals';
 import type { DeviceAt, TextAt } from '../model/target';
 import type { DeviceNode, Doc, Edge, EdgeEnd, Port } from '../model/types';
-import { baseNamedIn, checkApplied, planYaml } from './boardYaml';
+import { baseNamedIn, checkApplied, planYaml, readYamlRoot } from './boardYaml';
 import { boardLines, boardNodes } from './boards';
 import { CommandRefusal, type LostBase } from './commandRefusal';
 import { type DeviceLink, linkedTo, shareKey, writeLink } from './devices';
@@ -123,7 +123,7 @@ const YAML_FORM = { board: readName, yaml: readAppended };
 export type BaseOf = (board: string, base: string) => Doc | LostBase;
 
 /** One edit of a shared project asked for as data: what the command line sends the collaboration server. */
-export type Command = { type: 'applyYaml'; board: string; yaml: string; base: Doc | LostBase } | { [T in keyof Forms]: { type: T } & { [K in keyof Forms[T]]: Forms[T][K] extends Read<infer V> ? V : never } }[keyof Forms];
+export type Command = { type: 'applyYaml'; board: string; yaml: Record<string, unknown>; base: Doc | LostBase } | { [T in keyof Forms]: { type: T } & { [K in keyof Forms[T]]: Forms[T][K] extends Read<infer V> ? V : never } }[keyof Forms];
 
 /** A command as sent; throws a CommandRefusal for one this version does not take. */
 export function readCommand(v: unknown, baseOf: BaseOf): Command {
@@ -131,7 +131,8 @@ export function readCommand(v: unknown, baseOf: BaseOf): Command {
   const { type, ...fields } = v;
   if (type === 'applyYaml') {
     const { board, yaml } = readFields(fields, 'command', YAML_FORM, Object.keys(YAML_FORM)) as { board: string; yaml: string };
-    return { type, board, yaml, base: baseOf(board, baseNamedIn(yaml)) };
+    const root = readYamlRoot(yaml);
+    return { type, board, yaml: root, base: baseOf(board, baseNamedIn(root)) };
   }
   if (typeof type !== 'string' || !Object.hasOwn(FORMS, type)) throw new CommandRefusal('unsupported', 'command.type');
   const form = FORMS[type as keyof Forms] as Record<string, Read<unknown>>;
@@ -323,7 +324,7 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
       for (const [at, text] of texts) writeText(ydoc, board, at, text);
       const written = boardDoc(ydoc, board)!;
       change(inOrderOf(written, drawing), written);
-      return checkApplied(read, boardDoc(ydoc, board)!);
+      return checkApplied(read, doc, boardDoc(ydoc, board)!);
     }
   }
 }

@@ -7,7 +7,7 @@ import { isParticular } from './devices';
 import { runsBetween, withRuns } from './order';
 import { holdable } from './scope';
 import { asRead, readEdited } from './yamlRead';
-import { type Fields, LINE_SECTIONS, byId, idsOf, isFrame, lineRowsOf, placeOf, refuse, rowsOf, same } from './yamlRows';
+import { type Fields, LINE_SECTIONS, byId, idsOf, isFrame, isFields, lineRowsOf, placeOf, refuse, rowsOf, same, sameStored } from './yamlRows';
 
 /**
  * A shared board as YAML edited away from it: written with the state it was taken from (`base`), and
@@ -27,10 +27,15 @@ function refusingUnreadable<T>(read: () => T): T {
   }
 }
 
+/** A board's YAML as data. */
+export function readYamlRoot(yaml: string): Fields {
+  const root: unknown = refusingUnreadable(() => parse(yaml));
+  return isFields(root) ? root : {};
+}
+
 /** The state a board's YAML names as the one it was edited from. */
-export function baseNamedIn(yaml: string): string {
-  const root = refusingUnreadable(() => parse(yaml) as Fields | null);
-  if (typeof root?.base !== 'string' || !root.base) throw new CommandRefusal('no-base', 'command.yaml.base');
+export function baseNamedIn(root: Fields): string {
+  if (typeof root.base !== 'string' || !root.base) throw new CommandRefusal('no-base', 'command.yaml.base');
   return root.base;
 }
 
@@ -70,8 +75,8 @@ const nodeShown = (n: Node, key: string): unknown => {
 };
 const TEXTS: Partial<Record<Node['type'], readonly string[]>> = { device: ['note'], image: ['caption'] };
 
-const changedKeys = (was: object, now: object, apart: ReadonlySet<string>): string[] =>
-  [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => !apart.has(key) && !same((was as Fields)[key], (now as Fields)[key]));
+const changedKeys = (was: object, now: object, apart: ReadonlySet<string>, like = same): string[] =>
+  [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => !apart.has(key) && !like((was as Fields)[key], (now as Fields)[key]));
 
 const ahead = (ids: readonly string[], id: string): string[] => ids.slice(0, ids.indexOf(id)).sort();
 
@@ -79,6 +84,14 @@ const ahead = (ids: readonly string[], id: string): string[] => ids.slice(0, ids
 function movedIn(base: readonly string[], yaml: readonly string[], id: string): boolean {
   const [before, after] = [base.filter((x) => yaml.includes(x)), yaml.filter((x) => base.includes(x))];
   return !same(ahead(before, id), ahead(after, id));
+}
+
+/** What is not the thing's own to tell: its ports are told one by one, its height is worked out. */
+const UNTOLD = new Set(['ports', 'h']);
+
+interface Stored {
+  base: object;
+  now: object;
 }
 
 interface Three<T> {
@@ -101,15 +114,14 @@ export interface YamlEdit {
 }
 
 /**
- * The changes `yaml` makes to `base`, the state of the board it was edited from, put on `now`, the
+ * The changes `root`, a board's YAML, makes to `base`, the state of the board it was edited from, put on `now`, the
  * board as it is. What it leaves as it was stays as others have made it. Throws a CommandRefusal
  * for a change a shared board does not take from YAML, or with every conflict when there is any.
  * `taken` tells an id in use on the board, drawn or not; `uuid` makes the ids of new ports.
  */
-export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) => boolean, uuid: string): YamlEdit {
+export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) => boolean, uuid: string): YamlEdit {
   let ports = 0;
   const newPortId = (): string => `p-${uuid}-${++ports}`;
-  const root = refusingUnreadable(() => parse(yaml) as Fields);
   const was = asRead(base);
   const lineRows = lineRowsOf(root);
   const repeated = lineRows.findIndex(({ id }, i) => id && lineRows.findIndex((row) => row.id === id) !== i);
@@ -126,13 +138,14 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
   const conflicts: Conflict[] = [];
   const texts: YamlEdit['texts'] = [];
 
-  function changes({ base: b, yaml: e, now: n }: Three<object>, at: (key: string) => string, item: (key: string) => readonly string[], shown: (doc: Doc, x: object, key: string) => unknown = (_, x, key) => (x as Fields)[key]): Fields {
+  /** `stored`: the thing as the board had it and has it, which tells changes the YAML does not. */
+  function changes({ base: b, yaml: e, now: n }: Three<object>, stored: Stored, at: (key: string) => string, item: (key: string) => readonly string[], shown: (doc: Doc, x: object, key: string) => unknown = (_, x, key) => (x as Fields)[key]): Fields {
     const out: Fields = {};
     const told = new Set<string>();
     for (const key of changedKeys(b, e, APART)) {
       const keys = item(key);
       if (same(pick(n, keys), pick(e, keys))) continue;
-      if (same(pick(n, keys), pick(b, keys))) out[key] = (e as Fields)[key];
+      if (same(pick(n, keys), pick(b, keys)) && sameStored(pick(stored.base, keys), pick(stored.now, keys))) out[key] = (e as Fields)[key];
       else if (!told.has(at(key))) {
         told.add(at(key));
         conflicts.push({ at: at(key), kind: 'changed', base: shown(was, b, key) ?? null, yaml: shown(edited, e, key) ?? null, now: shown(seen, n, key) ?? null });
@@ -141,15 +154,16 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     return out;
   }
 
-  function things<T extends { id: string }>(base: readonly T[], yaml: readonly T[], now: readonly T[], at: (x: T) => string, isTaken: (id: string) => boolean, change: (three: Three<T>) => void): { removed: Set<string>; added: T[] } {
+  function things<T extends { id: string }>(base: readonly T[], yaml: readonly T[], now: readonly T[], storedOf: (id: string) => Stored, at: (x: T) => string, isTaken: (id: string) => boolean, change: (three: Three<T>, stored: Stored) => void): { removed: Set<string>; added: T[] } {
     const [after, here, before] = [byId(yaml), byId(now), byId(base)];
     const removed = new Set<string>();
     for (const b of base) {
       const [e, n] = [after.get(b.id), here.get(b.id)];
-      if (e && n) change({ base: b, yaml: e, now: n });
+      if (e && n) change({ base: b, yaml: e, now: n }, storedOf(b.id));
       else if (e && !same(b, e)) conflicts.push({ at: at(b), kind: 'deleted' });
       else if (n && !e) {
-        if (same(b, n)) removed.add(b.id);
+        const stored = storedOf(b.id);
+        if (same(b, n) && changedKeys(stored.base, stored.now, UNTOLD, sameStored).length === 0) removed.add(b.id);
         else conflicts.push({ at: at(b), kind: 'changed' });
       }
     }
@@ -163,13 +177,14 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     const before = base.filter((id) => there.has(id) && here.has(id));
     const wanted = yaml.filter((id) => had.has(id) && here.has(id));
     const current = now.filter((id) => there.has(id) || !had.has(id));
+    const kept = new Set(wanted);
     const reordered = !same(wanted, before);
     if (yaml.some((id) => had.has(id) && !here.has(id) && movedIn(base, yaml, id))) {
       conflicts.push({ at, kind: 'changed', base: base.filter((id) => there.has(id)), yaml: yaml.filter((id) => had.has(id)), now: current });
       return [...held];
     }
     if (reordered && same(current, yaml)) return [...held];
-    const order = withRuns(held, runsBetween(before, yaml.filter((id) => wanted.includes(id) || (come.has(id) && !here.has(id)))), true);
+    const order = withRuns(held, runsBetween(before, yaml.filter((id) => kept.has(id) || (come.has(id) && !here.has(id)))), true);
     const stands = new Set([...wanted, ...come]);
     const [asked, got] = [yaml, order].map((ids) => ids.filter((id) => stands.has(id)));
     const misplaced = [...come].some((id) => !same(ahead(asked, id), ahead(got, id)));
@@ -189,7 +204,7 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     return order.map((id) => all.get(id)!);
   }
 
-  function changeDevice(three: Three<DeviceNode>, current: DeviceNode): DeviceNode {
+  function changeDevice(three: Three<DeviceNode>, stored: Stored, current: DeviceNode): DeviceNode {
     const { base: b, yaml: e, now: n } = three;
     const place = placeOf(e);
     const link = (['shared', 'runsOn'] as const).find((key) => !same(b[key], e[key]));
@@ -199,30 +214,35 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     if (!e.text.trim() && b.text.trim()) throw new CommandRefusal('required', `command.yaml.${place}.name`);
 
     const now = byId(current.ports);
+    const [portsThen, portsNow] = [stored.base, stored.now].map((d) => byId((d as DeviceNode).ports));
     const portPlace = (p: Port): string => `${place}.ports.${p.id}`;
-    const changed = things(b.ports, e.ports, n.ports, portPlace, (id) => now.has(id), (port) => {
-      const { name, ...set } = changes(port, (key) => `${portPlace(port.base)}.${writtenAs('line', key)}`, (key) => [key]);
+    const changed = things(b.ports, e.ports, n.ports, (id) => ({ base: portsThen.get(id)!, now: portsNow.get(id)! }), portPlace, (id) => now.has(id), (port, portStored) => {
+      const { name, ...set } = changes(port, portStored, (key) => `${portPlace(port.base)}.${writtenAs('line', key)}`, (key) => [key]);
       if (typeof name === 'string') texts.push([{ id: e.id, field: 'port', port: port.now.id }, name]);
       now.set(port.now.id, { ...now.get(port.now.id)!, ...set });
     });
     return { ...current, ports: arranged({ base: b.ports, yaml: e.ports, now: n.ports }, [...now.values()], changed, [`${place}.in`, `${place}.out`], (p) => `${place}.${p.side === 'left' ? 'in' : 'out'}`) };
   }
 
-  function changeRows({ base: b, yaml: e, now: n }: Three<LegendNode>): void {
-    const rows = changes({ base: b.names ?? {}, yaml: e.names ?? {}, now: n.names ?? {} }, (row) => `${placeOf(e)}.names.${row}`, (row) => [row]);
+  function changeRows({ base: b, yaml: e, now: n }: Three<LegendNode>, stored: Stored): void {
+    const rows = changes({ base: b.names ?? {}, yaml: e.names ?? {}, now: n.names ?? {} }, { base: (stored.base as LegendNode).names ?? {}, now: (stored.now as LegendNode).names ?? {} }, (row) => `${placeOf(e)}.names.${row}`, (row) => [row]);
     for (const [row, name] of Object.entries(rows)) texts.push([{ id: e.id, field: 'row', row }, typeof name === 'string' ? name : '']);
   }
 
+  const storedIn = (base: readonly { id: string }[], now: readonly { id: string }[]): ((id: string) => Stored) => {
+    const [then, here] = [base, now].map(byId);
+    return (id) => ({ base: then.get(id)!, now: here.get(id)! });
+  };
   const nodes = byId(now.nodes);
-  const changedNodes = things(was.nodes, edited.nodes, seen.nodes, placeOf, taken, (three) => {
+  const changedNodes = things(was.nodes, edited.nodes, seen.nodes, storedIn(base.nodes, now.nodes), placeOf, taken, (three, stored) => {
     const { base: b, yaml: e, now: n } = three;
     if (b.type !== e.type) throw new CommandRefusal('unsupported', `command.yaml.${placeOf(b)}.shape`);
     const own = ['text', ...(TEXTS[e.type] ?? [])];
-    const set = changes(three, (key) => `${placeOf(b)}.${writtenAs(e.type, key)}`, (key) => ONE_ITEM[key] ?? (e.type === 'device' && isParticular(key) ? [key, 'shared', 'runsOn'] : [key]), (_, x, key) => nodeShown(x as Node, key));
+    const set = changes(three, stored, (key) => `${placeOf(b)}.${writtenAs(e.type, key)}`, (key) => ONE_ITEM[key] ?? (e.type === 'device' && isParticular(key) ? [key, 'shared', 'runsOn'] : [key]), (_, x, key) => nodeShown(x as Node, key));
     for (const key of own) if (key in set) texts.push([{ id: e.id, field: key } as TextAt, String(set[key] ?? '')]);
     let node = { ...nodes.get(e.id)!, ...Object.fromEntries(Object.entries(set).filter(([key]) => !own.includes(key))) } as Node;
-    if (b.type === 'device' && e.type === 'device' && n.type === 'device') node = changeDevice({ base: b, yaml: e, now: n }, node as DeviceNode);
-    if (b.type === 'legend' && e.type === 'legend' && n.type === 'legend') changeRows({ base: b, yaml: e, now: n });
+    if (b.type === 'device' && e.type === 'device' && n.type === 'device') node = changeDevice({ base: b, yaml: e, now: n }, stored, node as DeviceNode);
+    if (b.type === 'legend' && e.type === 'legend' && n.type === 'legend') changeRows({ base: b, yaml: e, now: n }, stored);
     nodes.set(e.id, node);
   });
   for (const n of changedNodes.added) {
@@ -241,8 +261,8 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
     const along = Object.fromEntries((ONE_ITEM[key] ?? []).filter((k) => ALONG.includes(k)).map((k) => [k, (line as Fields)[k]]));
     return key in ONE_ITEM ? { from: endShown(from), to: endShown(to), ...along } : (line as Fields)[key];
   };
-  const changedLines = things(was.edges, edited.edges, seen.edges, linePlaceOf, taken, (three) => {
-    const { label, note, ...set } = changes(three, (key) => `${linePlaceOf(three.base)}.${writtenAs('line', key)}`, (key) => ONE_ITEM[key] ?? [key], lineShown);
+  const changedLines = things(was.edges, edited.edges, seen.edges, storedIn(base.edges, now.edges), linePlaceOf, taken, (three, stored) => {
+    const { label, note, ...set } = changes(three, stored, (key) => `${linePlaceOf(three.base)}.${writtenAs('line', key)}`, (key) => ONE_ITEM[key] ?? [key], lineShown);
     if (typeof label === 'string') texts.push([{ id: three.yaml.id, field: 'label' }, label]);
     if (typeof note === 'string') texts.push([{ id: three.yaml.id, field: 'note' }, note]);
     if (['from', 'to', 'signal'].some((key) => key in set)) joined.add(three.yaml.id);
@@ -294,12 +314,14 @@ const PARTS_APART = new Set(['id', 'ports', 'names']);
 
 /**
  * Refuses an edit the board did not come out of as written: `after`, the board with it, has what the
- * YAML changed as the YAML has it, and all else as it was. A device one with others of the board
+ * YAML changed as the YAML has it, and all else as it was `stored`. A device one with others of the board
  * (`shared`) has their name and particulars, whichever row of them the YAML changed.
  */
-export function checkApplied({ base, yaml, now }: Three<Doc>, after: Doc): void {
+export function checkApplied({ base, yaml, now }: Three<Doc>, stored: Doc, after: Doc): void {
   const got = asRead(after);
-  const twins = (n: Node): string[] => yaml.nodes.filter((x) => x.type === 'device' && n.type === 'device' && n.shared && x.shared === n.shared).map((x) => x.id);
+  const bySharing = new Map<string, string[]>();
+  for (const n of yaml.nodes) if (n.type === 'device' && n.shared) bySharing.set(n.shared, [...(bySharing.get(n.shared) ?? []), n.id]);
+  const twins = (n: DeviceNode): string[] => (n.shared && bySharing.get(n.shared)) || [];
 
   function items<T extends { id: string }>(lists: Three<readonly T[]>, come: readonly T[], at: (x: T) => string, valueOf: (x: T, key: string, three: Three<T | undefined>) => unknown, apart: ReadonlySet<string>): void {
     const [b, e, n, g] = [lists.base, lists.yaml, lists.now, come].map(byId);
@@ -325,7 +347,7 @@ export function checkApplied({ base, yaml, now }: Three<Doc>, after: Doc): void 
     return !n || (e && (!b || !same(was, asked))) ? asked : is;
   };
   const nodes = (doc: Doc): Map<string, Node> => byId(doc.nodes);
-  const [wasNodes, askedNodes] = [base, yaml].map(nodes);
+  const [wasNodes, askedNodes, nowNodes, gotNodes] = [base, yaml, now, got].map(nodes);
   const askedOf = (id: string, key: string): { value: unknown } | undefined => {
     const [b, e] = [wasNodes, askedNodes].map((of) => of.get(id) as unknown as Fields | undefined);
     return b && e && !same(b[key], e[key]) ? { value: e[key] } : undefined;
@@ -333,7 +355,7 @@ export function checkApplied({ base, yaml, now }: Three<Doc>, after: Doc): void 
 
   items({ base: base.nodes, yaml: yaml.nodes, now: now.nodes }, got.nodes, placeOf, (x, key, three) => {
     if (x.type !== 'device' || !isParticular(key)) return merged(three, key);
-    if (x.runsOn && (key === 'host' || key === 'ip')) return (byId(got.nodes).get(x.id) as unknown as Fields)[key];
+    if (x.runsOn && (key === 'host' || key === 'ip')) return (gotNodes.get(x.id) as unknown as Fields)[key];
     const asked = twins(x).flatMap((id) => (askedOf(id, key) ? [{ id, ...askedOf(id, key)! }] : []));
     const odd = asked.find(({ value }) => !same(value, asked[0].value));
     if (odd) refuse('invalid', `devices.${asked[0].id}.${writtenAs('device', key)}`, `devices.${asked[0].id} と devices.${odd.id} は同じ共有機材です。この項目に違う値（${JSON.stringify(asked[0].value ?? null)} と ${JSON.stringify(odd.value ?? null)}）は書けません`);
@@ -342,12 +364,15 @@ export function checkApplied({ base, yaml, now }: Three<Doc>, after: Doc): void 
   items({ base: base.edges, yaml: yaml.edges, now: now.edges }, got.edges, linePlaceOf, (_, key, three) => merged(three, key), PARTS_APART);
 
   const inOrder = (at: string, b: readonly string[], e: readonly string[], n: readonly string[], g: readonly string[]): void => {
-    const among = (ids: readonly string[], ...others: (readonly string[])[]): string[] => ids.filter((id) => others.every((other) => other.includes(id)));
+    const among = (ids: readonly string[], others: readonly string[]): string[] => {
+      const there = new Set(others);
+      return ids.filter((id) => there.has(id));
+    };
     const like = same(among(b, e), among(e, b)) ? n : e;
     if (!same(among(g, like), among(like, g))) wrong(at, among(like, g), among(g, like));
   };
-  for (const [id, found] of nodes(got)) {
-    const [b, e, n] = [base, yaml, now].map((doc) => nodes(doc).get(id));
+  for (const [id, found] of gotNodes) {
+    const [b, e, n] = [wasNodes, askedNodes, nowNodes].map((of) => of.get(id));
     if (found.type === 'device') {
       const [bp, ep, np] = [b, e, n].map((x) => (x?.type === 'device' ? x.ports : []));
       items({ base: bp, yaml: ep, now: np }, found.ports, (p) => `devices.${id}.ports.${p.id}`, (_, key, three) => merged(three, key), new Set(['id']));
@@ -375,4 +400,29 @@ export function checkApplied({ base, yaml, now }: Three<Doc>, after: Doc): void 
     const should = same(b, e) ? n : e;
     if (!same(g, should)) wrong(`listOrder.${list}`, should, g);
   }
+
+  function untouched(before: readonly { id: string }[], come: readonly { id: string }[], at: (id: string) => string, isAsked: (id: string, key: string) => boolean): void {
+    const here = byId(come);
+    for (const x of before) {
+      const found = here.get(x.id);
+      const key = found && changedKeys(x, found, UNTOLD, sameStored).find((k) => !isAsked(x.id, k));
+      if (key) wrong(`${at(x.id)}.${key}`, (x as unknown as Fields)[key], (found as unknown as Fields)[key]);
+    }
+  }
+  const askedIn = (then: Map<string, object>, asked: Map<string, object>) => (id: string, key: string): boolean => {
+    const [b, e] = [then, asked].map((of) => of.get(id) as Fields | undefined);
+    return !!e && (!b || !same(b[key], e[key]));
+  };
+  const askedOfNode = askedIn(wasNodes, askedNodes);
+  untouched(stored.nodes, after.nodes, (id) => placeOf(gotNodes.get(id)!), (id, key) => {
+    const n = gotNodes.get(id);
+    if (n?.type !== 'device' || !isParticular(key)) return askedOfNode(id, key);
+    return (!!n.runsOn && (key === 'host' || key === 'ip')) || [id, ...twins(n)].some((x) => askedOfNode(x, key));
+  });
+  const [wasLines, askedLines, gotLines] = [base, yaml, got].map((doc) => byId(doc.edges));
+  untouched(stored.edges, after.edges, (id) => linePlaceOf(gotLines.get(id)!), askedIn(wasLines, askedLines));
+  const portsOf = (n: Node | undefined): Map<string, Port> => byId(n?.type === 'device' ? n.ports : []);
+  const storedAfter = byId(after.nodes);
+  for (const n of stored.nodes)
+    if (n.type === 'device') untouched(n.ports, [...portsOf(storedAfter.get(n.id)).values()], (id) => `${placeOf(n)}.ports.${id}`, askedIn(portsOf(wasNodes.get(n.id)), portsOf(askedNodes.get(n.id))));
 }

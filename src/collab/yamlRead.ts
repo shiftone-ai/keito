@@ -1,5 +1,4 @@
-import { parse, stringify } from 'yaml';
-import { fromYaml, toYaml } from '../model/dsl';
+import { fromRows, toRows } from '../model/dsl';
 import { freshId, idsFor, shareIds } from '../model/ids';
 import { parsePort, presetOf } from '../model/presets';
 import { isSignal } from '../model/signals';
@@ -14,16 +13,20 @@ function withSignalsDefined(doc: Doc): Doc {
   return signals.length ? { ...doc, signals } : doc;
 }
 
-/** A board as its YAML reads. */
-export const asRead = (doc: Doc): Doc => fromYaml(toYaml(doc, true), withSignalsDefined(doc), false, true);
+/** Data as a YAML holds it: without what is undefined, and with no number that is none. */
+const plain = (rows: Fields): Fields =>
+  JSON.parse(JSON.stringify(rows, (key, v) => (typeof v === 'number' && !Number.isFinite(v) ? refuse('invalid', key, '数を書いてください（.inf と .nan は使えません）') : v)));
+
+/** A board as its YAML reads: every value as it is stored. */
+export const asRead = (doc: Doc): Doc => fromRows(plain(toRows(doc, true)), withSignalsDefined(doc), false, true);
 
 /** The board `root`, a YAML edited from `base`, says: every item of it as written, or it is refused. `was`: `base` as its own YAML reads. */
 export function readEdited(root: Fields, base: Doc, was: Doc, newId: () => string): Doc {
   const unshare = shareIds(base.id);
   try {
-    const written = identified(root, base, was, newId);
-    const edited = fromYaml(stringify(written), withSignalsDefined(base), false, true);
-    checkRead(written, root, edited, parse(toYaml(base, true)) as Fields);
+    const written = plain(identified(root, base, was, newId));
+    const edited = fromRows(written, withSignalsDefined(base), false, true);
+    checkRead(written, root, edited, plain(toRows(base, true)), was);
     return edited;
   } finally {
     unshare();
@@ -177,6 +180,15 @@ const UNWRITTEN: Record<string, Fields> = {
   cables: { arrow: 'none', tidied: false },
   flows: { arrow: 'end', tidied: false },
 };
+/** The numbers a row may give, from the least to the most; a board may hold others, which stay as they are until changed. */
+const ALONG_LINE = { labelAt: [0.04, 0.96], fromAt: [0, 1], toAt: [0, 1], fontSize: [1, 200] } as const;
+const LIMITS: Record<string, Readonly<Record<string, readonly [number, number]>>> = {
+  devices: { width: [40, 4000], qty: [1, Infinity] },
+  shapes: { fontSize: [6, 200] },
+  legends: { width: [120, 4000] },
+  cables: ALONG_LINE,
+  flows: ALONG_LINE,
+};
 const LISTS_IN_ORDER = ['equipment', 'cables', 'network', 'summary', 'comms'];
 
 const isEmpty = (v: unknown): boolean => v == null || v === '' || (typeof v === 'object' && !Object.keys(v).length);
@@ -188,8 +200,8 @@ const shownIn = (v: unknown): string => JSON.stringify(v ?? null);
  * over, or made up for one left out. `edited`, the board as read, is written out again and set
  * beside `written`; what is as `before`, the YAML it was edited from, has it is not looked at.
  */
-function checkRead(written: Fields, root: Fields, edited: Doc, before: Fields): void {
-  const back = parse(toYaml(edited, true)) as Fields;
+function checkRead(written: Fields, root: Fields, edited: Doc, before: Fields, was: Doc): void {
+  const [back, beforeRead] = [edited, was].map((doc) => plain(toRows(doc, true)));
   const other = [...new Set([...Object.keys(written), ...Object.keys(before)])].find((key) => key !== 'base' && key !== 'listOrder' && !SECTIONS.includes(key) && !same(written[key], before[key]));
   if (other) refuse('unsupported', other, 'ボードの設定と、書式にない項目は、shared apply では変えられません');
 
@@ -197,25 +209,30 @@ function checkRead(written: Fields, root: Fields, edited: Doc, before: Fields): 
     refuse('invalid', at, given === undefined ? `この項目を省くと ${shownIn(read)} になります。書いたうえで反映してください` : `書かれた値 ${shownIn(given)} は使えません${read === undefined ? '' : `（${shownIn(read)} と読まれます）`}。項目の名前と値の書き方を確かめてください`);
 
   for (const section of SECTIONS) {
-    const [was, read] = [before, back].map((from) => byId(rowsOf(from, section).map(({ id, fields }) => ({ ...fields, id }) as Fields & { id: string })));
+    const [olds, reads, news] = [before, beforeRead, back].map((from) => byId(rowsOf(from, section).map(({ id, fields }) => ({ ...fields, id }) as Fields & { id: string })));
     const places = rowsOf(root, section);
     rowsOf(written, section).forEach(({ id, fields }, i) => {
       const { at } = places[i];
-      const [old, now] = [was.get(id), read.get(id) as Fields | undefined];
+      const [old, now] = [olds.get(id), news.get(id) as Fields | undefined];
       if (!now) return refuse('invalid', `${at}.${section === 'areas' ? 'rect' : 'id'}`, section === 'areas' ? 'エリア枠には rect: [x, y, 幅, 高さ] を書いてください' : `id "${id}" は、ほかの要素に使われています`);
       for (const key of new Set([...Object.keys(fields), ...Object.keys(now)])) {
         const [given, got] = [fields[key], now[key]];
-        const known = key in now || (!!old && key in old) || !!CLEARED[section]?.includes(key);
-        if (known && (same(given, got) || (old && same(given, old[key])))) continue;
-        if (given === undefined && old && !isEmpty(old[key]) && key in now) differs(`${at}.${key}`, given, got);
-        if ((key === 'from' || key === 'to') && same(given, endRead(got))) continue;
+        const isEnd = key === 'from' || key === 'to';
+        const then = isEnd ? endRead(old?.[key]) : old?.[key];
+        const known = key in now || then !== undefined || !!CLEARED[section]?.includes(key);
+        if (old && known && same(given, then)) continue;
+        if (given === undefined && !isEmpty(then) && key in now) differs(`${at}.${key}`, given, got);
+        const [least, most] = LIMITS[section]?.[key] ?? [-Infinity, Infinity];
+        if (typeof given === 'number' && (given < least || given > most)) refuse('invalid', `${at}.${key}`, `${key} は ${least} 以上${most === Infinity ? '' : `、${most} 以下`}で書いてください`);
+        if ((key === 'qty' && typeof given === 'number' && !Number.isInteger(given)) || (key === 'route' && Array.isArray(given) && given.length === 1)) differs(`${at}.${key}`, given, undefined);
+        if (!isEmpty(then) && same(reads.get(id)?.[key], got)) differs(`${at}.${key}`, given, got);
+        if (known && same(given, isEnd ? endRead(got) : got)) continue;
         if ((key === 'in' || key === 'out') && Array.isArray(given) && Array.isArray(got)) {
           const rowsThen = old ? ([old.in, old.out].flat() as unknown[]) : [];
           const wrong = given.findIndex((row, k) => !same(row, got[k]) && !rowsThen.some((then) => same(then, row)));
           if (wrong >= 0) differs(`${at}.${key}[${wrong}]`, given[wrong], got[wrong]);
           continue;
         }
-        if (section === 'sequences' && key === 'text' && typeof given === 'string' && given.trimEnd() === got) continue;
         if (!old && key === 'preset' && presetOf(String(given))) continue;
         if (given === undefined && ((key === 'area' && !old?.area) || (!old && (LEFT_TO_BOARD[section]?.includes(key) || (key === 'category' && !isEmpty(fields.preset)))))) continue;
         if (known && isEmpty(got) && isEmpty(given)) continue;
@@ -223,7 +240,7 @@ function checkRead(written: Fields, root: Fields, edited: Doc, before: Fields): 
         differs(`${at}.${key}`, given, got);
       }
     });
-    if (read.size > rowsOf(written, section).length) refuse('invalid', section, '書かれていない要素が足されます。機材の area には、areas にあるエリア枠の名前を書いてください');
+    if (news.size > rowsOf(written, section).length) refuse('invalid', section, '書かれていない要素が足されます。機材の area には、areas にあるエリア枠の名前を書いてください');
   }
 
   if (written.listOrder != null && !isFields(written.listOrder)) refuse('invalid', 'listOrder', '表の名前ごとに、id の一覧を書いてください');

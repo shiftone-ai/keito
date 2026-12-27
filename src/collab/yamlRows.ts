@@ -6,7 +6,12 @@ import type { Node } from '../model/types';
 export type Fields = Record<string, unknown>;
 export const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+export const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** `same`, for values kept apart from each other, whose fields may be in another order. */
+export const sameStored = (a: unknown, b: unknown): boolean => {
+  const sorted = (_: string, v: unknown): unknown => (isFields(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v);
+  return a === b || JSON.stringify(a ?? null, sorted) === JSON.stringify(b ?? null, sorted);
+};
 export const byId = <T extends { id: string }>(list: readonly T[]): Map<string, T> => new Map(list.map((x) => [x.id, x]));
 export const idsOf = (list: readonly { id: string }[]): string[] => list.map((x) => x.id);
 

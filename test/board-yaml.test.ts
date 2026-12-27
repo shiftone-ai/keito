@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planYaml, writeBoardYaml } from '../src/collab/boardYaml';
+import { planYaml, readYamlRoot, writeBoardYaml } from '../src/collab/boardYaml';
 import type { CommandRefusal } from '../src/collab/commandRefusal';
 import { fromYaml } from '../src/model/dsl';
 import type { DeviceNode, Doc } from '../src/model/types';
@@ -26,7 +26,7 @@ function board(): Doc {
   };
 }
 const end = (device: string, port: string): string => `{ device: ${device}, port: ${port} }`;
-const plan = (yaml: string, base: Doc, now = base) => planYaml(yaml, base, now, (id) => [...now.nodes, ...now.edges].some((x) => x.id === id), 'new');
+const plan = (yaml: string, base: Doc, now = base) => planYaml(readYamlRoot(yaml), base, now, (id) => [...now.nodes, ...now.edges].some((x) => x.id === id), 'new');
 
 describe('a shared board as YAML', () => {
   it('changes nothing of the board when nothing of the YAML was, whatever others changed', () => {
@@ -233,6 +233,7 @@ describe('a shared board as YAML', () => {
     const doc = fromYaml(`devices: [{ id: a, name: A, in: [${names.map((_, i) => `X${i}:video`)}], pos: [400, 0] }, { id: b, name: B, out: [OUT:video], pos: [0, 0] }]\ncables: [${names.map((_, i) => `{ id: l${i + 1}, from: b.OUT, to: a.X${i}, type: video }`)}]`, blank());
     return { ...doc, nodes: doc.nodes.map((n) => (n.id === 'a' && n.type === 'device' ? { ...n, ports: n.ports.map((p, i) => ({ ...p, name: names[i] })) } : n)) };
   }
+  const idsIn = (list: readonly { id: string }[]): string[] => list.map((x) => x.id);
   const portsOf = (doc: Doc) => doc.nodes.find((n): n is DeviceNode => n.id === 'a')!.ports;
 
   it('changes nothing of a board taken and put back as it is, whatever its ports are called', () => {
@@ -347,7 +348,7 @@ describe('a shared board as YAML', () => {
   it('takes a thing added with only what must be written of it', () => {
     const base = board();
     const { drawing } = plan(writeBoardYaml(base, 'base').replace('devices:', 'shapes:\n  - text: 付箋\n    shape: sticky\nlegends:\n  - {}\nsequences:\n  - text: |\n      A -> B: x\ndevices:\n  - { name: 予備, preset: pc, color: gray, note: null }'), base);
-    expect(drawing.nodes.filter((n) => !base.nodes.some((x) => x.id === n.id)).map((n) => [n.type, n.text]).sort()).toEqual([['device', '予備'], ['legend', '凡例'], ['sequence', 'A -> B: x'], ['sticky', '付箋']]);
+    expect(drawing.nodes.filter((n) => !base.nodes.some((x) => x.id === n.id)).map((n) => [n.type, n.text]).sort()).toEqual([['device', '予備'], ['legend', '凡例'], ['sequence', 'A -> B: x\n'], ['sticky', '付箋']]);
   });
 
   it('lets a list go back to its own order when it is taken out of listOrder, all of that is, or it is emptied', () => {
@@ -357,6 +358,48 @@ describe('a shared board as YAML', () => {
     for (const none of ['', 'listOrder: {}\n', 'listOrder:\n  equipment: []\n']) expect(plan(yaml.replace(rows, none), base).drawing.listOrder, none).toEqual({ equipment: [] });
     for (const wrong of ['[ b, snk ]', '[ b, b ]', 'b']) expect(() => plan(yaml.replace(rows, `listOrder:\n  equipment: ${wrong}\n`), base), wrong).toThrow('invalid: command.yaml.listOrder.equipment');
     expect(() => plan(yaml.replace('equipment:', 'equipmemt:'), base)).toThrow('invalid: command.yaml.listOrder.equipmemt');
+  });
+
+  it('tells values as they are stored, however close, and leaves alone those no YAML may have', () => {
+    const doc = fromYaml(BOARD, blank());
+    const at = (x: number, labelAt: number): Doc => ({ ...doc, nodes: doc.nodes.map((n) => (n.id === 'a' ? { ...n, x } : n)), edges: doc.edges.map((e) => (e.id === 'e1' ? { ...e, labelAt } : e)) });
+    const drawn = ({ nodes, edges }: Doc) => ({ nodes, edges });
+    const base = at(500.1, 0.99);
+    const yaml = writeBoardYaml(base, 'base');
+    const moved = yaml.replace('pos: [ 500.1, 0 ]', 'pos: [ 520, 0 ]');
+    const labelled = (to: number) => yaml.replace('labelAt: 0.99', `labelAt: ${to}`);
+    expect(plan(yaml, base).drawing).toMatchObject(drawn(base));
+    expect(plan(moved, base, at(500.1, 0.97)).drawing).toMatchObject(drawn(at(520, 0.97)));
+    expect(() => plan(moved, base, at(500.4, 0.99))).toThrow('conflict: command.yaml');
+    expect(plan(labelled(0.96), base).drawing).toMatchObject(drawn(at(500.1, 0.96)));
+    expect(() => plan(labelled(0.85), base, at(500.1, 0.97))).toThrow('conflict: command.yaml');
+    expect(() => plan(labelled(0.98), base)).toThrow('invalid: command.yaml.cables.e1.labelAt');
+  });
+
+  it('refuses a number out of its range, and one that is none', () => {
+    const doc = fromYaml('devices: [{ id: a, name: A, pos: [0, 0] }]\nshapes: [{ id: s, text: 見出し, shape: text, pos: [0, 300], fontSize: 20 }]\nlegends: [{ id: k, pos: [0, 600], width: 300 }]', blank());
+    const base: Doc = { ...doc, nodes: doc.nodes.map((n) => (n.id === 's' ? { ...n, fontSize: 300 } as typeof n : n)) };
+    const yaml = writeBoardYaml(base, 'base');
+    expect(plan(yaml, base).drawing.nodes).toEqual(base.nodes);
+    expect(plan(yaml.replace(/ {4}fontSize: 300\n/, ''), base).drawing.nodes.find((n) => n.id === 's')).not.toHaveProperty('fontSize', 300);
+    for (const [from, to, at] of [
+      ['name: A\n', 'name: A\n    width: 5000\n', 'devices.a.width'],
+      ['name: A\n', 'name: A\n    qty: 1.5\n', 'devices.a.qty'],
+      ['name: A\n', 'name: A\n    price: .inf\n', 'price'],
+      ['fontSize: 300', 'fontSize: 201', 'shapes.s.fontSize'],
+      ['width: 300', 'width: 60', 'legends.k.width'],
+    ])
+      expect(() => plan(yaml.replace(from, to), base), to).toThrow(`invalid: command.yaml.${at}`);
+  });
+
+  it('takes off a line and a port someone else only put elsewhere in their list, but not one they changed', () => {
+    const base = wired(['A', 'B', 'C']);
+    const yaml = writeBoardYaml(base, 'base').replace(/ {2}- id: l1\n(?: {4}.*\n)+/, '').replace(/ {6}- .*name: A,.*\n/, '');
+    const others = (name: string): Doc => ({ ...base, nodes: base.nodes.map((n) => (n.id === 'a' && n.type === 'device' ? { ...n, ports: [...n.ports.slice(1), { ...n.ports[0], name }] } : n)), edges: [...base.edges.slice(1), base.edges[0]] });
+    const { drawing } = plan(yaml, base, others('A'));
+    expect([idsIn(drawing.edges), idsIn(portsOf(drawing))]).toEqual([['l2', 'l3'], ['p2', 'p3']]);
+    expect(() => plan(yaml, base, others('X'))).toThrow('conflict: command.yaml');
+    expect(() => plan(yaml, base, { ...others('A'), edges: base.edges.map((e) => ({ ...e, label: '本線' })) })).toThrow('conflict: command.yaml');
   });
 
   it('tells the whole place of a thing both moved', () => {
