@@ -32,7 +32,7 @@ describe('a shared board as YAML', () => {
   it('changes nothing of the board when nothing of the YAML was, whatever others changed', () => {
     const base = board();
     const now = { ...base, nodes: base.nodes.map((n) => ({ ...n, x: n.x + 50 })), edges: base.edges.slice(1) };
-    expect(plan(writeBoardYaml(base, 'base'), base, now)).toEqual({ drawing: { ...now, listOrder: {} }, texts: [], joined: [] });
+    expect(plan(writeBoardYaml(base, 'base'), base, now)).toMatchObject({ drawing: { ...now, listOrder: {} }, texts: [], joined: [] });
   });
 
   it('keeps the ids of a port and an area renamed, and puts a new port and a cable where the YAML lists them', () => {
@@ -119,11 +119,11 @@ describe('a shared board as YAML', () => {
     expect(drawing.edges).toEqual(base.edges.map((e) => (e.id === 'e1' ? { ...e, labelAt: 0.4 } : e)));
   });
 
-  it('points the arrow of a new cable at the end the YAML has it go to, and runs one without from output to input', () => {
+  it('runs a new cable the way the YAML has it, with an arrow or without', () => {
     const base = board();
     const added = (arrow: string) => plan(writeBoardYaml(base, 'base').replace('cables:', `cables:\n  - { id: e9, from: { device: b, port: p1 }, to: a.HDMI, type: video${arrow} }`), base).drawing.edges.find((e) => e.id === 'e9');
     expect(added(', arrow: end')).toMatchObject({ from: { node: 'b' }, to: { node: 'a' }, arrow: 'end' });
-    expect(added('')).toMatchObject({ from: { node: 'a' }, to: { node: 'b' } });
+    expect(added('')).toMatchObject({ from: { node: 'b' }, to: { node: 'a' }, arrow: 'none' });
   });
 
   it('refuses two lines under one id, naming the second', () => {
@@ -238,7 +238,7 @@ describe('a shared board as YAML', () => {
   it('changes nothing of a board taken and put back as it is, whatever its ports are called', () => {
     for (const names of [['IN#2', 'IN', 'IN'], ['IN', 'IN', 'IN#2'], ['', '', '#1'], ['a.b', 'A:lan', 'ａ.b'], ['1', 'null', '"x" # y']]) {
       const base = wired(names);
-      expect(plan(writeBoardYaml(base, 'base'), base), names.join()).toEqual({ drawing: { ...base, listOrder: {} }, texts: [], joined: [] });
+      expect(plan(writeBoardYaml(base, 'base'), base), names.join()).toMatchObject({ drawing: { ...base, listOrder: {} }, texts: [], joined: [] });
     }
   });
 
@@ -303,6 +303,60 @@ describe('a shared board as YAML', () => {
     const alone = { ...base, nodes: base.nodes.filter((n) => n.id !== 'b'), edges: [] };
     expect(() => plan(yaml.replace('[ a, b ]', '[ b, a ]'), base, alone)).toThrow('conflict: command.yaml');
     expect(plan(yaml, base, alone).texts).toEqual([[{ id: 'a', field: 'text' }, '別名']]);
+  });
+
+  it('takes the end of a line for the very id it is written with, and none for a port that is not there', () => {
+    const base = fromYaml('shapes: [{ id: Ａ, pos: [0, 0] }, { id: A, pos: [300, 0] }, { id: b, pos: [600, 0] }]\nflows: [{ id: f, from: b, to: A }]', blank());
+    const wide = { ...base, edges: base.edges.map((e) => ({ ...e, from: { node: 'Ａ' }, to: { node: 'b' } })) };
+    const yaml = writeBoardYaml(wide, 'base');
+    expect(plan(yaml, wide).drawing.edges).toEqual(wide.edges);
+    const added = (from: string) => plan(yaml.replace('flows:', `flows:\n  - { id: new, from: ${from}, to: b }`), wide).drawing.edges.find((e) => e.id === 'new')?.from;
+    expect(added('Ａ')).toEqual({ node: 'Ａ' });
+    expect(() => added('A.OUT')).toThrow('missing: command.yaml.flows.new.from');
+    expect(() => added('ｂ')).toThrow('missing: command.yaml.flows.new.from');
+  });
+
+  it('refuses what would be read as another thing than is written, naming it', () => {
+    const base = fromYaml(BOARD.replace('devices:', 'shapes: [{ id: s, text: 図形, pos: [0, 900], size: [100, 50] }]\ndevices:'), blank());
+    const area = base.nodes.find((n) => n.type === 'frame')!.id;
+    const yaml = writeBoardYaml(base, 'base');
+    const refused = (from: string | RegExp, to: string, at: string) => {
+      const edited = yaml.replace(from, to);
+      expect(edited).not.toBe(yaml);
+      expect(() => plan(edited, base), to).toThrow(`invalid: command.yaml.${at}`);
+    };
+    refused('rect: [ 0, 0, 500, 500 ]', 'rect: [ 0, 0, 500 ]\n    color: blue', `areas.${area}.rect`);
+    refused('areas:', 'areas:\n  - { name: 客席 }', 'areas[0].rect');
+    refused('cables:', 'cables:\n  - { id: s, from: a.DP, to: { device: b, port: p1 }, type: video }', 'cables.s.id');
+    refused('labelAt: 0.3', 'labelAt: 1.5', 'cables.e1.labelAt');
+    refused('labelAt: 0.3', 'labelAt: 0.3\n    route: [[10, 10]]', 'cables.e1.route');
+    refused('labelAt: 0.3', 'labelAt: 0.3\n    colour: "#dc2626"', 'cables.e1.colour');
+    refused('labelAt: 0.3', 'labelAt: 0.3\n    colour:', 'cables.e1.colour');
+    refused(/ {4}name: 客席\n/, '', `areas.${area}.name`);
+    refused('labelAt: 0.3', 'labelAt: 0.3\n    color: 赤', 'cables.e1.color');
+    refused('name: A\n', 'name: A\n    model: 5090\n', 'devices.a.model');
+    refused(/ {4}pos: \[ 400, 0 \]\n/, '', 'devices.b.pos');
+    expect(() => plan(yaml.replace(/ {4}out:\n(?: {6}.*\n)+/, '').replace(/cables:\n[\s\S]*/, ''), base)).toThrow('invalid: command.yaml.devices.a.out');
+    refused('    area: 客席\n', '    area: 舞台\n', 'devices.a.area');
+    refused('name: HDMI, type: video', 'name: HDMI, type: vidoe', 'devices.a.out[1].type');
+    refused('size: [ 100, 50 ]', 'size: [ 100 ]', 'shapes.s.size');
+    refused('shape: rect', 'shape: 四角', 'shapes.s.shape');
+    refused('devices:', 'devices:\n  - { id: new, name: 新, qty: 0 }', 'devices.new.qty');
+  });
+
+  it('takes a thing added with only what must be written of it', () => {
+    const base = board();
+    const { drawing } = plan(writeBoardYaml(base, 'base').replace('devices:', 'shapes:\n  - text: 付箋\n    shape: sticky\nlegends:\n  - {}\nsequences:\n  - text: |\n      A -> B: x\ndevices:\n  - { name: 予備, preset: pc, color: gray, note: null }'), base);
+    expect(drawing.nodes.filter((n) => !base.nodes.some((x) => x.id === n.id)).map((n) => [n.type, n.text]).sort()).toEqual([['device', '予備'], ['legend', '凡例'], ['sequence', 'A -> B: x'], ['sticky', '付箋']]);
+  });
+
+  it('lets a list go back to its own order when it is taken out of listOrder, all of that is, or it is emptied', () => {
+    const base = { ...board(), listOrder: { equipment: ['b', 'a'] } };
+    const yaml = writeBoardYaml(base, 'base');
+    const rows = /listOrder:\n {2}equipment: .*\n/;
+    for (const none of ['', 'listOrder: {}\n', 'listOrder:\n  equipment: []\n']) expect(plan(yaml.replace(rows, none), base).drawing.listOrder, none).toEqual({ equipment: [] });
+    for (const wrong of ['[ b, snk ]', '[ b, b ]', 'b']) expect(() => plan(yaml.replace(rows, `listOrder:\n  equipment: ${wrong}\n`), base), wrong).toThrow('invalid: command.yaml.listOrder.equipment');
+    expect(() => plan(yaml.replace('equipment:', 'equipmemt:'), base)).toThrow('invalid: command.yaml.listOrder.equipmemt');
   });
 
   it('tells the whole place of a thing both moved', () => {

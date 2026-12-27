@@ -152,7 +152,11 @@ function refOf(doc: Doc, end: EdgeEnd): string {
 /** `withIds`: its ports and areas with their ids and the ends of its lines by those, as `fromYaml` reads them back. */
 export function toYaml(doc: Doc, withIds = false): string {
   const portRow = (p: Port): unknown => (withIds ? { id: p.id, name: p.name, type: p.signal } : `${p.name}:${p.signal}`);
-  const endRow = (end: EdgeEnd): unknown => (withIds && end.port ? { device: end.node, port: end.port } : refOf(doc, end));
+  const endRow = (end: EdgeEnd): unknown => {
+    if (!withIds) return refOf(doc, end);
+    if (end.port) return { device: end.node, port: end.port };
+    return end.node.includes('.') ? { device: end.node } : end.node;
+  };
   const out: Obj = { title: doc.meta.title };
   if (doc.kind) out.kind = doc.kind;
   put(out, 'project', doc.meta.project);
@@ -296,7 +300,7 @@ export function toYaml(doc: Doc, withIds = false): string {
       if (node.items.length && node.items.every((i) => isScalar(i))) node.flow = true;
     },
     Map(_, node) {
-      if (withIds && (node.has('port') || (node.has('type') && node.items.length === 3))) node.flow = true;
+      if (withIds && (node.has('device') || (node.has('type') && node.items.length === 3))) node.flow = true;
     },
   });
   return y.toString({ lineWidth: 0 });
@@ -346,7 +350,8 @@ function portsListed(v: Obj, where: string, withIds: boolean): Port[] {
  * an input to an output is turned round.
  *
  * `withIds`: the text is one `toYaml` writes so. Its ports and areas have the ids they are listed
- * with, an end that gives no port is given none, and a cable of `prev` or with an arrow is not turned.
+ * with, every id is taken as written, an end that gives no port is given none, a cable runs the way
+ * it is written, and a list left out of `listOrder` is in no order of its own.
  */
 export function fromYaml(src: string, prev: Doc, relayout = false, withIds = false): Doc {
   // Reading the YAML registers its own signal types so cables can use them. The registry is
@@ -383,9 +388,9 @@ function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): 
   const areaHint = new Map<string, string>();
 
   const claim = (raw: unknown, prefix: string, where: string): string => {
-    let id = str(raw).trim();
+    let id = withIds ? str(raw) : str(raw).trim();
     if (!id) return freshId(taken, prefix);
-    if (id.includes('.')) id = id.replace(/\./g, '_');
+    if (!withIds && id.includes('.')) id = id.replace(/\./g, '_');
     if (taken.has(id)) throw new Error(`${where}: id "${id}" が重複しています`);
     taken.add(id);
     return id;
@@ -491,9 +496,10 @@ function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): 
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges: Edge[] = [];
   const resolve = (ref: unknown, where: string, side: 'left' | 'right', signal: string, base?: string, held = false): EdgeEnd => {
-    if (withIds && isObj(ref)) {
-      if (!byId.has(str(ref.device))) throw new Error(`${where}: "${str(ref.device)}" という id の要素がありません`);
-      return { node: str(ref.device), port: str(ref.port) };
+    if (withIds) {
+      const { device, port } = isObj(ref) ? ref : { device: ref };
+      if (!byId.has(str(device))) throw new Error(`${where}: "${str(device)}" という id の要素がありません`);
+      return { node: str(device), ...(port == null ? {} : { port: str(port) }) };
     }
     // NFKC folds full-width alphanumerics / spaces / dots typed with an IME.
     const s = str(ref).normalize('NFKC').trim();
@@ -548,13 +554,14 @@ function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): 
   // Lines keep the ids they are given (once each, and never one a node has): reserved before any
   // line without one is numbered, so a new line never takes the id of one listed after it.
   const lineIds = new Map<string, boolean>();
+  const lineIdOf = (v: Obj): string => (withIds ? str(v.id) : str(v.id).trim());
   for (const v of [...list(root.cables, 'cables'), ...list(root.flows, 'flows')]) {
-    const id = isObj(v) ? str(v.id).trim() : '';
-    if (id && /^[\w-]+$/.test(id) && !taken.has(id) && !lineIds.has(id)) lineIds.set(id, false);
+    const id = isObj(v) ? lineIdOf(v) : '';
+    if (id && (withIds || /^[\w-]+$/.test(id)) && !taken.has(id) && !lineIds.has(id)) lineIds.set(id, false);
   }
   for (const id of lineIds.keys()) taken.add(id);
   const keepId = (e: Edge, v: Record<string, unknown>) => {
-    const id = str(v.id).trim();
+    const id = lineIdOf(v);
     if (lineIds.get(id) === false) {
       lineIds.set(id, true);
       e.id = id;
@@ -572,12 +579,11 @@ function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): 
     const given = typed && currentSignal(typed);
     // With no type, a port-less start takes the signal of the port the cable goes to (from: hub,
     // to: pc.LAN is LAN): otherwise it would be held to the box itself, on whichever side is nearest.
-    let from = resolve(v.from, where, 'right', given || namedSignal(v.to) || 'other', named, withIds || !!v.fromSide);
-    let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, withIds || !!v.toSide);
+    let from = resolve(v.from, where, 'right', given || namedSignal(v.to) || 'other', named, !!v.fromSide);
+    let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, !!v.toSide);
     // A cable runs output → input, as when drawn in the app: written from an input to an output,
     // it is turned round (power is counted from its source).
-    const keepsWay = withIds && (v.arrow === 'end' || prev.edges.some((x) => x.id === str(v.id).trim()));
-    const turned = !keepsWay && portSide(from) === 'left' && portSide(to) === 'right';
+    const turned = !withIds && portSide(from) === 'left' && portSide(to) === 'right';
     if (turned) [from, to] = [to, from];
     const e = makeEdge(taken, from, to, given || portSignal(from) || portSignal(to) || 'other');
     keepId(e, v);
@@ -659,7 +665,7 @@ function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): 
     areaLook.set(name, own);
     const rect = relayout || !isObj(v) ? null : nums(v.rect, 4);
     const old = relayout || withIds ? undefined : prevFrames.find((f) => f.text === name);
-    if (rect) addFrame(name, { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }, own, withIds && isObj(v) && v.id != null ? str(v.id) : undefined);
+    if (rect) addFrame(name, { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }, withIds ? own : undefined, withIds && isObj(v) && v.id != null ? str(v.id) : undefined);
     else if (old) addFrame(name, { x: old.x, y: old.y, w: old.w, h: old.h });
     else pendingAreas.add(name);
   });
@@ -702,5 +708,5 @@ function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): 
   const was = new Map(prev.nodes.map((n, i) => [n.id, i]));
   const rank = (n: Node) => was.get(n.id) ?? (n.type === 'frame' ? -1 : Infinity);
   const ordered = [...frames, ...nodes].map((n, i) => ({ n, i })).sort((a, b) => rank(a.n) - rank(b.n) || a.i - b.i).map((x) => x.n);
-  return { version: 1, id: prev.id, kind, meta, nodes: ordered, edges, powerTags, signalColors, signals: signals?.length ? signals : undefined, cableIdLabels: typeof root.cableIdLabels === 'boolean' ? root.cableIdLabels : prev.cableIdLabels, lengthLabels: typeof root.lengthLabels === 'boolean' ? root.lengthLabels : prev.lengthLabels, stackedLabels: typeof root.stackedLabels === 'boolean' ? root.stackedLabels : prev.stackedLabels, protocolLabels: typeof root.protocolLabels === 'boolean' ? root.protocolLabels : prev.protocolLabels, hops: typeof root.hops === 'boolean' ? root.hops || undefined : prev.hops, labelSize: typeof root.labelSize === 'number' && root.labelSize > 0 ? root.labelSize : prev.labelSize, listOrder: readOrder(root.listOrder) ?? prev.listOrder, revisions: prev.revisions };
+  return { version: 1, id: prev.id, kind, meta, nodes: ordered, edges, powerTags, signalColors, signals: signals?.length ? signals : undefined, cableIdLabels: typeof root.cableIdLabels === 'boolean' ? root.cableIdLabels : prev.cableIdLabels, lengthLabels: typeof root.lengthLabels === 'boolean' ? root.lengthLabels : prev.lengthLabels, stackedLabels: typeof root.stackedLabels === 'boolean' ? root.stackedLabels : prev.stackedLabels, protocolLabels: typeof root.protocolLabels === 'boolean' ? root.protocolLabels : prev.protocolLabels, hops: typeof root.hops === 'boolean' ? root.hops || undefined : prev.hops, labelSize: typeof root.labelSize === 'number' && root.labelSize > 0 ? root.labelSize : prev.labelSize, listOrder: readOrder(root.listOrder) ?? (withIds ? undefined : prev.listOrder), revisions: prev.revisions };
 }

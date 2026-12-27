@@ -1,22 +1,19 @@
-import { parse, stringify } from 'yaml';
-import { fromYaml, toYaml } from '../model/dsl';
-import { shareIds } from '../model/ids';
-import { parsePort, presetOf } from '../model/presets';
-import { isSignal } from '../model/signals';
+import { parse } from 'yaml';
+import { toYaml } from '../model/dsl';
 import type { TextAt } from '../model/target';
 import type { DeviceNode, Doc, Edge, EdgeEnd, LegendNode, Node, Port } from '../model/types';
 import { CommandRefusal, type Conflict } from './commandRefusal';
 import { isParticular } from './devices';
 import { runsBetween, withRuns } from './order';
 import { holdable } from './scope';
+import { asRead, readEdited } from './yamlRead';
+import { type Fields, LINE_SECTIONS, byId, idsOf, isFrame, lineRowsOf, placeOf, refuse, rowsOf, same } from './yamlRows';
 
 /**
  * A shared board as YAML edited away from it: written with the state it was taken from (`base`), and
  * read back as the changes made to that state, put on the board as it is now. The two states and the
  * YAML are compared as the YAML shows them, so that what it cannot say is no change.
  */
-
-type Fields = Record<string, unknown>;
 
 /** A board's YAML, naming the state it is of. */
 export const writeBoardYaml = (doc: Doc, base: string): string => `base: ${base}\n${toYaml(doc, true)}`;
@@ -37,144 +34,8 @@ export function baseNamedIn(yaml: string): string {
   return root.base;
 }
 
-function withSignalsDefined(doc: Doc): Doc {
-  const used = [...doc.edges.map((e) => e.signal), ...doc.nodes.flatMap((n) => (n.type === 'device' ? n.ports.map((p) => p.signal) : []))];
-  const signals = [...new Set(used)].filter((id) => !isSignal(id)).map((id) => ({ id, label: id, prefix: id, color: '#475569' }));
-  return signals.length ? { ...doc, signals } : doc;
-}
-
-/** A board as its YAML reads. */
-const asRead = (doc: Doc): Doc => fromYaml(toYaml(doc, true), withSignalsDefined(doc), false, true);
-
-function readEdited(root: Fields, base: Doc, was: Doc, newId: () => string): Doc {
-  const unshare = shareIds(base.id);
-  try {
-    return fromYaml(stringify(identified(root, was, newId)), withSignalsDefined(base), false, true);
-  } finally {
-    unshare();
-  }
-}
-
-interface Row {
-  id: string;
-  at: string;
-  fields: Fields;
-}
-
-const rowsOf = (root: Fields, section: string): Row[] =>
-  (Array.isArray(root[section]) ? (root[section] as Fields[]) : []).map((fields, i) => {
-    const id = String(fields?.id ?? '').trim();
-    return { id: id.replace(/\./g, '_'), at: id ? `${section}.${id}` : `${section}[${i}]`, fields };
-  });
-
-const LINE_SECTIONS = ['cables', 'flows'];
-const lineRowsOf = (root: Fields): Row[] => LINE_SECTIONS.flatMap((section) => rowsOf(root, section));
-
-const isFields = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v);
-const folded = (name: unknown): string => String(name).normalize('NFKC').trim().toLowerCase();
-const isFrame = (n: Node) => n.type === 'frame';
-
-function refuse(reason: 'invalid' | 'missing' | 'malformed', at: string, detail: string): never {
-  throw new CommandRefusal(reason, `command.yaml.${at}`, { detail });
-}
-
-function onlyKeys(row: Fields, keys: readonly string[], at: string): void {
-  const other = Object.keys(row).find((key) => !keys.includes(key));
-  if (other !== undefined) refuse('malformed', `${at}.${other}`, `ここに書ける項目は ${keys.join('・')} だけです`);
-}
-
-/** Refuses a list that gives an id `was` does not have, or one twice, or that leaves one out and has its name again without an id. */
-function checkIds(rows: readonly { id?: string; name: string; at: string }[], was: readonly { id: string; name: string }[]): void {
-  const had = new Set(idsOf(was));
-  const given = new Set<string>();
-  for (const { id, at } of rows) {
-    if (id === undefined) continue;
-    if (!had.has(id)) refuse('invalid', `${at}.id`, `id "${id}" は、取り出した時点のここにはありません。新しく足すものには id を書かないでください`);
-    if (given.has(id)) refuse('invalid', `${at}.id`, `id "${id}" が重複しています。新しく足すものには id を書かないでください`);
-    given.add(id);
-  }
-  const gone = new Set(was.filter(({ id }) => !given.has(id)).map(({ name }) => folded(name)));
-  const again = rows.find(({ id, name }) => id === undefined && gone.has(folded(name)));
-  if (again) refuse('invalid', `${again.at}.id`, `"${again.name}" は取り出した時点からありますが、id が書かれていません。shared yaml で取り出し直し、id を残して直してください`);
-}
-
-const SIDE_LISTS = ['in', 'out'] as const;
-
-/**
- * The YAML with every port, area and end of a line under the id it has on the board. What is written
- * without one is new; an end may give its port by a name only one port of the device has.
- */
-function identified(root: Fields, was: Doc, newId: () => string): Fields {
-  const before = byId(was.nodes);
-  const ports = new Map<string, Map<string, { id: string; name: string }>>();
-
-  const devices = rowsOf(root, 'devices').map(({ id, at, fields }) => {
-    if (!isFields(fields)) return fields;
-    const old = before.get(id);
-    const there = old?.type === 'device' ? old.ports : undefined;
-    const preset = fields.in === undefined && fields.out === undefined ? presetOf(String(fields.preset ?? '')) : undefined;
-    const listed = SIDE_LISTS.flatMap((side) => {
-      const list = preset ? preset[side] : fields[side];
-      return !Array.isArray(list) ? [] : list.map((row: unknown, i) => {
-        const place = `${at}.${side}[${i}]`;
-        if (!isFields(row)) {
-          const { name, signal } = parsePort(String(row ?? ''), 'left', '');
-          return { side, at: place, id: undefined, name, type: signal };
-        }
-        onlyKeys(row, ['id', 'name', 'type'], place);
-        if (row.name == null || row.type == null) refuse('malformed', place, 'ポートには name と type を書いてください');
-        return { side, at: place, id: row.id == null ? undefined : String(row.id), name: String(row.name), type: String(row.type) };
-      });
-    });
-    checkIds(listed, there ?? listed.flatMap(({ id: own, name }) => (own === undefined ? [] : [{ id: own, name }])));
-    const own = new Map<string, { id: string; name: string }>();
-    const rows = listed.map(({ side, id: given, name, type }) => {
-      const port = { id: there && given !== undefined ? given : newId(), name };
-      own.set(given ?? port.id, port);
-      return { side, row: { ...port, type } };
-    });
-    if (id) ports.set(id, own);
-    const lists = SIDE_LISTS.filter((side) => preset || Array.isArray(fields[side])).map((side) => [side, rows.filter((x) => x.side === side).map((x) => x.row)]);
-    return { ...fields, ...Object.fromEntries(lists) };
-  });
-
-  const areaRows = rowsOf(root, 'areas');
-  const areaId = (fields: unknown): string | undefined => (isFields(fields) && fields.id != null ? String(fields.id) : undefined);
-  checkIds(areaRows.map(({ at, fields }) => ({ id: areaId(fields), name: String((isFields(fields) ? fields.name : fields) ?? ''), at })), was.nodes.filter(isFrame).map(({ id, text }) => ({ id, name: text })));
-  const areas = areaRows.map(({ fields }) => {
-    const old = before.get(areaId(fields) ?? '');
-    return old && fields.rect == null ? { ...fields, rect: [old.x, old.y, old.w, old.h] } : fields;
-  });
-
-  const endOf = (ref: unknown, at: string): unknown => {
-    if (isFields(ref)) {
-      onlyKeys(ref, ['device', 'port'], at);
-      const device = String(ref.device ?? '').trim();
-      if (ref.port == null) return device;
-      const port = ports.get(device)?.get(String(ref.port));
-      return port ? { device, port: port.id } : refuse('missing', `${at}.port`, `機材 "${device}" の in・out に、id "${String(ref.port)}" のポートがありません`);
-    }
-    const [device, ...rest] = String(ref ?? '').normalize('NFKC').trim().split('.');
-    const name = folded(rest.join('.'));
-    const own = ports.get(device);
-    if (!name || !own) return ref;
-    const [port, ...more] = [...own.values()].filter((p) => folded(p.name) === name);
-    if (!port) return refuse('missing', `${at}.port`, `"${String(ref)}" という名前のポートがありません。ポートは機材の in・out に足してください`);
-    if (more.length) return refuse('invalid', `${at}.port`, `"${String(ref)}" という名前のポートが複数あります。{ device: ${device}, port: <ポートの id> } の形で書いてください`);
-    return { device, port: port.id };
-  };
-  const linesOf = (section: string): unknown[] => rowsOf(root, section).map(({ at, fields }) => (isFields(fields) ? { ...fields, from: endOf(fields.from, `${at}.from`), to: endOf(fields.to, `${at}.to`) } : fields));
-  const lists = { devices, areas, ...Object.fromEntries(LINE_SECTIONS.map((section) => [section, linesOf(section)])) };
-  return { ...root, ...Object.fromEntries(Object.entries(lists).filter(([section]) => Array.isArray(root[section]))) };
-}
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const byId = <T extends { id: string }>(list: readonly T[]): Map<string, T> => new Map(list.map((x) => [x.id, x]));
-const idsOf = (list: readonly { id: string }[]): string[] => list.map((x) => x.id);
 const pick = (x: object, keys: readonly string[]): unknown[] => keys.map((key) => (x as Fields)[key] ?? null);
 
-const SECTION: Record<Node['type'], string> = { device: 'devices', shape: 'shapes', sticky: 'shapes', text: 'shapes', junction: 'junctions', legend: 'legends', sequence: 'sequences', image: 'images', frame: 'areas' };
-const placeOf = (n: Node): string => `${SECTION[n.type]}.${n.id}`;
 const lineSectionOf = (e: Edge): string => (e.signal === 'flow' ? 'flows' : 'cables');
 const linePlaceOf = (e: Edge): string => `${lineSectionOf(e)}.${e.id}`;
 
@@ -200,7 +61,6 @@ const ONE_ITEM: Record<string, readonly string[]> = {
   ...Object.fromEntries(ALONG.map((key) => [key, [...ENDS, key]])),
 };
 const APART = new Set(['id', 'type', 'ports', 'names']);
-const SETTINGS_APART = new Set(['id', 'version', 'revisions', 'meta', 'nodes', 'edges', 'listOrder']);
 const nodeShown = (n: Node, key: string): unknown => {
   const place = PLACE.includes(key);
   if (!place && !SIZE.includes(key)) return (n as unknown as Fields)[key];
@@ -231,11 +91,13 @@ interface Three<T> {
  * What a board's YAML makes of the board: the drawing but for the texts typed by hand of what is
  * there already, and those texts, each on its own. `joined`: the lines it adds or gives other ends
  * or another signal, each with its place in the YAML; whether the board allows them is the caller's to tell.
+ * `read`: the three states it was made from, as their YAML reads, for `checkApplied`.
  */
 export interface YamlEdit {
   drawing: Doc;
   texts: [TextAt, string][];
   joined: { line: Edge; at: string }[];
+  read: Three<Doc>;
 }
 
 /**
@@ -248,10 +110,7 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
   let ports = 0;
   const newPortId = (): string => `p-${uuid}-${++ports}`;
   const root = refusingUnreadable(() => parse(yaml) as Fields);
-  const [was, edited, seen] = refusingUnreadable(() => {
-    const read = asRead(base);
-    return [read, readEdited(root, base, read, newPortId), asRead(now)];
-  });
+  const was = asRead(base);
   const lineRows = lineRowsOf(root);
   const repeated = lineRows.findIndex(({ id }, i) => id && lineRows.findIndex((row) => row.id === id) !== i);
   if (repeated >= 0) {
@@ -263,11 +122,9 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
   if (nameless) throw new CommandRefusal('required', `command.yaml.${nameless.at}.name`);
   const newPicture = rowsOf(root, 'images').find(({ id }) => !was.nodes.some((n) => n.type === 'image' && n.id === id));
   if (newPicture) throw new CommandRefusal('unsupported', `command.yaml.${newPicture.at}.src`);
+  const [edited, seen] = refusingUnreadable(() => [readEdited(root, base, was, newPortId), asRead(now)]);
   const conflicts: Conflict[] = [];
   const texts: YamlEdit['texts'] = [];
-
-  const setting = [...changedKeys(was, edited, SETTINGS_APART), ...changedKeys(was.meta, edited.meta, new Set())].at(0);
-  if (setting) throw new CommandRefusal('unsupported', `command.yaml.${setting === 'signalColors' ? 'colors' : setting}`);
 
   function changes({ base: b, yaml: e, now: n }: Three<object>, at: (key: string) => string, item: (key: string) => readonly string[], shown: (doc: Doc, x: object, key: string) => unknown = (_, x, key) => (x as Fields)[key]): Fields {
     const out: Fields = {};
@@ -430,5 +287,92 @@ export function planYaml(yaml: string, base: Doc, now: Doc, taken: (id: string) 
       const { at, ends } = rowOf.get(line.id)!;
       if (!ends[side].port && drawn.get(ends[side].node)?.type === 'device') throw new CommandRefusal('invalid', `command.yaml.${at}.${side}.port`);
     }
-  return { drawing: { ...drawing, listOrder }, texts, joined: drawing.edges.filter((e) => joined.has(e.id)).map((line) => ({ line, at: rowOf.get(line.id)!.at })) };
+  return { read: { base: was, yaml: edited, now: seen }, drawing: { ...drawing, listOrder }, texts, joined: drawing.edges.filter((e) => joined.has(e.id)).map((line) => ({ line, at: rowOf.get(line.id)!.at })) };
+}
+
+const PARTS_APART = new Set(['id', 'ports', 'names']);
+
+/**
+ * Refuses an edit the board did not come out of as written: `after`, the board with it, has what the
+ * YAML changed as the YAML has it, and all else as it was. A device one with others of the board
+ * (`shared`) has their name and particulars, whichever row of them the YAML changed.
+ */
+export function checkApplied({ base, yaml, now }: Three<Doc>, after: Doc): void {
+  const got = asRead(after);
+  const twins = (n: Node): string[] => yaml.nodes.filter((x) => x.type === 'device' && n.type === 'device' && n.shared && x.shared === n.shared).map((x) => x.id);
+
+  function items<T extends { id: string }>(lists: Three<readonly T[]>, come: readonly T[], at: (x: T) => string, valueOf: (x: T, key: string, three: Three<T | undefined>) => unknown, apart: ReadonlySet<string>): void {
+    const [b, e, n, g] = [lists.base, lists.yaml, lists.now, come].map(byId);
+    for (const x of byId([...lists.base, ...lists.yaml, ...lists.now, ...come]).values()) {
+      const three = { base: b.get(x.id), yaml: e.get(x.id), now: n.get(x.id) };
+      const found = g.get(x.id);
+      const stays = three.yaml ? !three.base || !!three.now : !three.base && !!three.now;
+      if (stays !== !!found) wrong(at(x), stays, !!found);
+      if (!found) continue;
+      const states = [three.base, three.yaml, three.now, found].filter((state) => state !== undefined);
+      for (const key of new Set(states.flatMap((state) => Object.keys(state)))) {
+        if (apart.has(key)) continue;
+        const should = valueOf(x, key, three);
+        const value = (found as unknown as Fields)[key];
+        if (!same(should, value)) wrong(`${at(x)}.${key}`, should, value);
+      }
+    }
+  }
+  const wrong = (at: string, should: unknown, value: unknown, more = ''): never =>
+    refuse('invalid', at, `${JSON.stringify(should ?? null)} になるはずの項目が、反映すると ${JSON.stringify(value ?? null)} になります${more}`);
+  const merged = ({ base: b, yaml: e, now: n }: Three<object | undefined>, key: string): unknown => {
+    const [was, asked, is] = [b, e, n].map((x) => (x as Fields | undefined)?.[key]);
+    return !n || (e && (!b || !same(was, asked))) ? asked : is;
+  };
+  const nodes = (doc: Doc): Map<string, Node> => byId(doc.nodes);
+  const [wasNodes, askedNodes] = [base, yaml].map(nodes);
+  const askedOf = (id: string, key: string): { value: unknown } | undefined => {
+    const [b, e] = [wasNodes, askedNodes].map((of) => of.get(id) as unknown as Fields | undefined);
+    return b && e && !same(b[key], e[key]) ? { value: e[key] } : undefined;
+  };
+
+  items({ base: base.nodes, yaml: yaml.nodes, now: now.nodes }, got.nodes, placeOf, (x, key, three) => {
+    if (x.type !== 'device' || !isParticular(key)) return merged(three, key);
+    if (x.runsOn && (key === 'host' || key === 'ip')) return (byId(got.nodes).get(x.id) as unknown as Fields)[key];
+    const asked = twins(x).flatMap((id) => (askedOf(id, key) ? [{ id, ...askedOf(id, key)! }] : []));
+    const odd = asked.find(({ value }) => !same(value, asked[0].value));
+    if (odd) refuse('invalid', `devices.${asked[0].id}.${writtenAs('device', key)}`, `devices.${asked[0].id} と devices.${odd.id} は同じ共有機材です。この項目に違う値（${JSON.stringify(asked[0].value ?? null)} と ${JSON.stringify(odd.value ?? null)}）は書けません`);
+    return asked.length ? asked[0].value : merged(three, key);
+  }, PARTS_APART);
+  items({ base: base.edges, yaml: yaml.edges, now: now.edges }, got.edges, linePlaceOf, (_, key, three) => merged(three, key), PARTS_APART);
+
+  const inOrder = (at: string, b: readonly string[], e: readonly string[], n: readonly string[], g: readonly string[]): void => {
+    const among = (ids: readonly string[], ...others: (readonly string[])[]): string[] => ids.filter((id) => others.every((other) => other.includes(id)));
+    const like = same(among(b, e), among(e, b)) ? n : e;
+    if (!same(among(g, like), among(like, g))) wrong(at, among(like, g), among(g, like));
+  };
+  for (const [id, found] of nodes(got)) {
+    const [b, e, n] = [base, yaml, now].map((doc) => nodes(doc).get(id));
+    if (found.type === 'device') {
+      const [bp, ep, np] = [b, e, n].map((x) => (x?.type === 'device' ? x.ports : []));
+      items({ base: bp, yaml: ep, now: np }, found.ports, (p) => `devices.${id}.ports.${p.id}`, (_, key, three) => merged(three, key), new Set(['id']));
+      for (const side of ['left', 'right']) {
+        const [bi, ei, ni, gi] = [bp, ep, np, found.ports].map((ports) => idsOf(ports.filter((p) => p.side === side)));
+        inOrder(`devices.${id}.${side === 'left' ? 'in' : 'out'}`, bi, ei, ni, gi);
+      }
+    }
+    if (found.type === 'legend') {
+      const names = [b, e, n, found].map((x): Fields => (x?.type === 'legend' ? (x.names ?? {}) : {}));
+      for (const row of new Set(names.flatMap((x) => Object.keys(x)))) {
+        const should = n ? merged({ base: names[0], yaml: names[1], now: names[2] }, row) : names[1][row];
+        if (!same(should, names[3][row])) wrong(`legends.${id}.names.${row}`, should, names[3][row]);
+      }
+    }
+  }
+  for (const section of LINE_SECTIONS) {
+    const [b, e, n, g] = [base, yaml, now, got].map((doc) => idsOf(doc.edges.filter((line) => lineSectionOf(line) === section)));
+    inOrder(section, b, e, n, g);
+  }
+  const lists = [base, yaml, now, got].map((doc) => doc.listOrder ?? {});
+  const drawn = new Set(idsOf([...got.nodes, ...got.edges]));
+  for (const list of new Set(lists.flatMap((x) => Object.keys(x)))) {
+    const [b, e, n, g] = lists.map((x) => (x[list] ?? []).filter((id) => drawn.has(id)));
+    const should = same(b, e) ? n : e;
+    if (!same(g, should)) wrong(`listOrder.${list}`, should, g);
+  }
 }

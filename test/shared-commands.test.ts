@@ -65,7 +65,7 @@ async function editor() {
 interface Result {
   code: number | null;
   out: string;
-  answer: { ok: boolean; reason?: string; at?: string; op?: string; added?: string; boards?: Doc[]; conflicts?: Told[]; title?: string; role?: string };
+  answer: { ok: boolean; reason?: string; at?: string; op?: string; added?: string; boards?: Doc[]; conflicts?: Told[]; title?: string; role?: string; detail?: string };
 }
 
 interface Told {
@@ -450,6 +450,43 @@ describe('a shared board as YAML edited away from it', () => {
     expect(await apply(seen.out.replace('text: 図形', 'text: 別名'), { given: link(viewer) })).toMatchObject({ code: 1, answer: { reason: 'read-only' } });
     expect(await keito(['yaml', seed.board.id], { given: link(elsewhere) })).toMatchObject({ code: 1, answer: { reason: 'no-access' } });
     expect(await keito(['yaml', 'nowhere'])).toMatchObject({ code: 1, answer: { reason: 'missing', at: 'board' } });
+  });
+
+  it('refuses two rows of one shared device given two names, writing nothing, and takes one of them changed for both', async () => {
+    const a = await editor();
+    a.s().collab!.manage.add('別', 'system');
+    const back = a.s().doc.id;
+    await a.stored();
+    const front = await saved({ type: 'addDevice', device: PC });
+    const twins = [await saved({ type: 'addDevice', board: back, device: { text: '仮 1' } }), await saved({ type: 'addDevice', board: back, device: { text: '仮 2' } })];
+    for (const device of twins) await saved({ type: 'linkDevice', board: back, device, to: { board: seed.board.id, device: front } });
+    const yaml = await yamlNow(back);
+    const before = await boards();
+    const renamed = (names: string[]): string => names.reduce((text, name, i) => text.replace(`id: ${twins[i]}\n    name: メインPC`, `id: ${twins[i]}\n    name: ${name}`), yaml);
+    const refused = await apply(renamed(['甲', '乙']), { board: back });
+    expect(refused).toMatchObject({ code: 1, answer: { reason: 'invalid', at: `command.yaml.devices.${twins[0]}.name` } });
+    expect(refused.answer.detail).toContain(twins[1]);
+    expect(await boards()).toEqual(before);
+    expect((await apply(renamed(['甲']), { board: back })).code).toBe(0);
+    expect((await boardNow(back)).nodes.map((n) => n.text)).toEqual(['甲', '甲']);
+  });
+
+  it('changes a board of every kind of thing, software running on another board\'s device among them', async () => {
+    const a = await editor();
+    a.s().collab!.manage.add('構成', 'software');
+    const board = a.s().doc.id;
+    await a.stored();
+    const front = await saved({ type: 'addDevice', device: { ...PC, ip: '10.0.0.1' } });
+    const app = await saved({ type: 'addDevice', board, device: { text: 'アプリ' } });
+    await saved({ type: 'runOn', board, device: app, host: { board: seed.board.id, device: front } });
+    const more = 'shapes:\n  - { text: 付箋, shape: sticky }\n  - { text: 見出し, shape: text, pos: [0, 500], size: [100, 40] }\nareas:\n  - { name: 室, rect: [0, 0, 900, 900] }\nlegends:\n  - { names: { "#ea7a2e": 映像 } }\nsequences:\n  - text: |\n      A -> B: x\n';
+    expect((await apply((await yamlNow(board)) + more, { board })).answer).toMatchObject({ ok: true });
+    const yaml = await yamlNow(board);
+    expect((await apply(yaml, { board })).answer).toMatchObject({ ok: true });
+    const edited = yaml.replace('name: アプリ', 'name: 配信').replace('text: 付箋', 'text: 済み\n    done: true').replace('映像', '画').replace('A -> B: x', 'A -> B: y').replace('title: 凡例', 'title: 線');
+    expect((await apply(edited, { board })).answer).toMatchObject({ ok: true });
+    expect((await boardNow(board)).nodes.map((n) => n.text).sort()).toEqual(['A -> B: y', '室', '済み', '線', '見出し', '配信'].sort());
+    expect(deviceIn(await boardNow(board), app)).toMatchObject({ host: 'メインPC', ip: '10.0.0.1' });
   });
 
   it('refuses a setting of the board, a link and YAML that cannot be read, naming them', async () => {

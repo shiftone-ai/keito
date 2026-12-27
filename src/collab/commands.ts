@@ -4,7 +4,7 @@ import { junctionSignal } from '../model/presets';
 import { currentSignal, isSignal } from '../model/signals';
 import type { DeviceAt, TextAt } from '../model/target';
 import type { DeviceNode, Doc, Edge, EdgeEnd, Port } from '../model/types';
-import { baseNamedIn, planYaml } from './boardYaml';
+import { baseNamedIn, checkApplied, planYaml } from './boardYaml';
 import { boardLines, boardNodes } from './boards';
 import { CommandRefusal, type LostBase } from './commandRefusal';
 import { type DeviceLink, linkedTo, shareKey, writeLink } from './devices';
@@ -317,12 +317,13 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
     }
     case 'applyYaml': {
       if (typeof command.base === 'string') throw new CommandRefusal(command.base, 'command.yaml.base');
-      const { drawing, texts, joined } = planYaml(command.yaml, command.base, doc, (id) => nodes.has(id) || lines.has(id), uuid);
+      const { drawing, texts, joined, read } = planYaml(command.yaml, command.base, doc, (id) => nodes.has(id) || lines.has(id), uuid);
       for (const { line, at } of joined) signalOfAllowedLine(drawing, line, line.signal, `command.yaml.${at}`);
       change(drawing);
       for (const [at, text] of texts) writeText(ydoc, board, at, text);
       const written = boardDoc(ydoc, board)!;
-      return change(inOrderOf(written, drawing), written);
+      change(inOrderOf(written, drawing), written);
+      return checkApplied(read, boardDoc(ydoc, board)!);
     }
   }
 }
