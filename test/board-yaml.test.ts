@@ -1,3 +1,4 @@
+import { parse, stringify } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { planYaml, readYamlRoot, writeBoardYaml } from '../src/collab/boardYaml';
 import type { CommandRefusal } from '../src/collab/commandRefusal';
@@ -92,7 +93,7 @@ describe('a shared board as YAML', () => {
     const refusal = (image: string) => expect(() => plan(`${yaml}images:\n  - ${image}\n`, base));
     refusal('{ id: logo, name: ロゴ }').toThrow('unsupported: command.yaml.images.logo.src');
     refusal('{ name: ロゴ }').toThrow('unsupported: command.yaml.images[0].src');
-    refusal('{ id: logo, src: "data:image/png;base64,AA==" }').toThrow('unsupported: command.yaml.images.logo.src');
+    refusal('{ id: logo, src: "shared:000000000000000000000000.png" }').toThrow('unsupported: command.yaml.images.logo.src');
   });
 
   it('refuses a device already there left without a name', () => {
@@ -374,6 +375,35 @@ describe('a shared board as YAML', () => {
     expect(plan(labelled(0.96), base).drawing).toMatchObject(drawn(at(500.1, 0.96)));
     expect(() => plan(labelled(0.85), base, at(500.1, 0.97))).toThrow('conflict: command.yaml');
     expect(() => plan(labelled(0.98), base)).toThrow('invalid: command.yaml.cables.e1.labelAt');
+  });
+
+  it('gives every value a thing holds, nought, empty and usual ones too, each to be taken off', () => {
+    const doc = fromYaml('areas: [{ id: r, name: 室, rect: [0, 900, 400, 300] }]\ndevices: [{ id: a, name: A, pos: [0, 0] }, { id: b, name: B, pos: [400, 0] }]\nshapes: [{ id: s, text: 形, pos: [0, 300] }, { id: n, shape: sticky, text: 札, pos: [300, 300] }]\nsequences: [{ id: q, pos: [0, 1300], text: "A -> B: x" }]\nlegends: [{ id: k, pos: [0, 600] }]\nimages: [{ id: i, name: 図, src: "shared:000000000000000000000000.png", pos: [600, 0] }]\ncables: [{ id: c, from: a, to: b, type: video }]\nflows: [{ id: f, from: s, to: n }]', blank());
+    const optional: Record<string, Record<string, unknown>> = {
+      [doc.nodes.find((x) => x.type === 'frame')!.id]: { color: 'gray', fontSize: 0, bold: false },
+      a: { url: '', qty: 0, vendor: '', venue: false, ip: '', host: '', price: 0, watts: 0, capacity: 0, color: 'gray' },
+      s: { fontSize: 0, bold: false, fill: 'tint', dash: false },
+      n: { fontSize: 0, bold: false, done: false },
+      q: { fontSize: 0 },
+      k: { devices: false },
+      i: { under: false, opacity: 0, captionAt: 'bottom', fontSize: 0 },
+      c: { cableId: '', spec: '', maker: '', model: '', url: '', color: '', fontSize: 0, labelAt: 0, dash: false, showId: false, showLength: false, showProtocol: false, stacked: false, tag: false, route: [], tidied: false },
+      f: { color: '', fontSize: 0, labelAt: 0, dash: false, stacked: false, route: [], tidied: false },
+    };
+    const held = <T extends { id: string }>(x: T): T => ({ ...x, ...optional[x.id] });
+    const base: Doc = { ...doc, nodes: doc.nodes.map(held), edges: doc.edges.map(held) };
+    const yaml = writeBoardYaml(base, 'base');
+    const { drawing } = plan(yaml, base);
+    expect([drawing.nodes, drawing.edges]).toEqual([base.nodes, base.edges]);
+    for (const [id, fields] of Object.entries(optional))
+      for (const key of Object.keys(fields)) {
+        const root = parse(yaml) as Record<string, Record<string, unknown>[]>;
+        const row = Object.values(root).flatMap((rows) => (Array.isArray(rows) ? rows : [])).find((x) => x.id === id)!;
+        expect(row, `${id}.${key}`).toHaveProperty(key, fields[key]);
+        row[key] = null;
+        const { nodes, edges } = plan(stringify(root), base).drawing;
+        expect(([...nodes, ...edges].find((x) => x.id === id) as unknown as Record<string, unknown>)[key], `${id}.${key}`).toBeUndefined();
+      }
   });
 
   it('refuses a number out of its range, and one that is none', () => {

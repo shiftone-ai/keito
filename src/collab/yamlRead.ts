@@ -172,13 +172,9 @@ const CLEARED: Record<string, readonly string[]> = {
 };
 /** The values a board's YAML does not write out: what goes without says the same. */
 const UNWRITTEN: Record<string, Fields> = {
-  devices: { color: 'gray', width: 180, venue: false },
-  shapes: { fill: 'tint', dash: false, done: false },
-  areas: { color: 'gray' },
-  legends: { devices: false },
-  images: { under: false, captionAt: 'bottom' },
-  cables: { arrow: 'none', tidied: false },
-  flows: { arrow: 'end', tidied: false },
+  devices: { width: 180 },
+  cables: { arrow: 'none' },
+  flows: { arrow: 'end' },
 };
 /** The numbers a row may give, from the least to the most; a board may hold others, which stay as they are until changed. */
 const ALONG_LINE = { labelAt: [0.04, 0.96], fromAt: [0, 1], toAt: [0, 1], fontSize: [1, 200] } as const;

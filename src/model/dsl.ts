@@ -166,6 +166,17 @@ export function toYaml(doc: Doc, withIds = false): string {
 /** What `toYaml` writes, as data. `withIds`: numbers as they are, not rounded. */
 export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
   const r = withIds ? (n: number): number => n : Math.round;
+  /** What a thing may go without: with ids, given whenever it is held, else only when it says something (`shown`). */
+  const maybe = (o: Obj, key: string, v: unknown, shown = v !== '' && v != null): void => {
+    if (withIds ? v !== undefined : shown) o[key] = v;
+  };
+  const optional = (key: string, v: unknown, shown?: boolean): Obj => {
+    const o: Obj = {};
+    maybe(o, key, v, shown);
+    return o;
+  };
+  /** A yes or no of a thing: with ids as it is held, else only a yes. */
+  const whether = (v: boolean | undefined, shown = v): boolean | undefined => (withIds ? v : shown ? true : undefined);
   const portRow = (p: Port): unknown => (withIds ? { id: p.id, name: p.name, type: p.signal } : `${p.name}:${p.signal}`);
   const endRow = (end: EdgeEnd): unknown => {
     if (!withIds) return refOf(doc, end);
@@ -189,7 +200,7 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
 
   const frames = doc.nodes.filter((n) => n.type === 'frame');
   if (frames.length) {
-    out.areas = frames.map((f) => ({ ...(withIds ? { id: f.id } : {}), name: f.text, rect: [r(f.x), r(f.y), r(f.w), r(f.h)], ...(f.type === 'frame' ? { ...(f.color && f.color !== 'gray' ? { color: f.color } : {}), ...(f.fontSize ? { fontSize: f.fontSize } : {}), ...(f.bold != null ? { bold: f.bold } : {}) } : {}) }));
+    out.areas = frames.map((f) => ({ ...(withIds ? { id: f.id } : {}), name: f.text, rect: [r(f.x), r(f.y), r(f.w), r(f.h)], ...(f.type === 'frame' ? { ...optional('color', f.color, !!f.color && f.color !== 'gray'), ...optional('fontSize', f.fontSize, !!f.fontSize), ...(f.bold != null ? { bold: f.bold } : {}) } : {}) }));
   }
 
   const devices = doc.nodes.filter((n): n is DeviceNode => n.type === 'device');
@@ -198,21 +209,21 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
       const o: Obj = { id: d.id, name: d.text };
       put(o, 'maker', d.maker);
       put(o, 'model', d.model);
-      put(o, 'url', d.url);
+      maybe(o, 'url', d.url);
       put(o, 'category', d.category);
       put(o, 'area', frameOf(doc, d)?.text);
       put(o, 'note', d.note);
-      put(o, 'qty', d.qty);
-      put(o, 'vendor', d.vendor);
-      if (d.venue) o.venue = true;
-      put(o, 'ip', d.ip);
-      put(o, 'host', d.host);
+      maybe(o, 'qty', d.qty);
+      maybe(o, 'vendor', d.vendor);
+      maybe(o, 'venue', whether(d.venue));
+      maybe(o, 'ip', d.ip);
+      maybe(o, 'host', d.host);
       put(o, 'shared', d.shared);
       put(o, 'runsOn', d.runsOn);
-      put(o, 'price', d.price);
-      put(o, 'watts', d.watts);
-      put(o, 'capacity', d.capacity);
-      if (d.color && d.color !== 'gray') o.color = d.color;
+      maybe(o, 'price', d.price);
+      maybe(o, 'watts', d.watts);
+      maybe(o, 'capacity', d.capacity);
+      maybe(o, 'color', d.color, !!d.color && d.color !== 'gray');
       o.in = d.ports.filter((p) => p.side === 'left').map(portRow);
       o.out = d.ports.filter((p) => p.side === 'right').map(portRow);
       o.pos = [r(d.x), r(d.y)];
@@ -227,25 +238,25 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
       // The id goes along, so what is keyed by it (a list put in order by hand) survives a round trip.
       const o: Obj = { id: e.id, from: endRow(e.from), to: endRow(e.to), type: e.signal, ...sidesOf(e) };
       put(o, 'length', e.length);
-      put(o, 'cableId', e.cableId);
+      maybe(o, 'cableId', e.cableId);
       if (e.showId != null) o.showId = e.showId;
       if (e.showLength != null) o.showLength = e.showLength;
       if (e.stacked != null) o.stacked = e.stacked;
       if (e.showProtocol != null) o.showProtocol = e.showProtocol;
-      if (e.fontSize) o.fontSize = e.fontSize;
-      put(o, 'spec', e.spec);
-      put(o, 'maker', e.maker);
-      put(o, 'model', e.model);
-      put(o, 'url', e.url);
+      maybe(o, 'fontSize', e.fontSize, !!e.fontSize);
+      maybe(o, 'spec', e.spec);
+      maybe(o, 'maker', e.maker);
+      maybe(o, 'model', e.model);
+      maybe(o, 'url', e.url);
       put(o, 'label', e.label);
       put(o, 'note', e.note);
       if (e.arrow !== 'none') o.arrow = e.arrow;
       if (e.dash != null) o.dash = e.dash;
-      if (e.color) o.color = e.color;
+      maybe(o, 'color', e.color, !!e.color);
       if (e.tag != null) o.tag = e.tag;
       if (e.labelAt != null) o.labelAt = e.labelAt;
-      if (e.route?.length) o.route = e.route.map((p) => [r(p.x), r(p.y)]);
-      if (e.route?.length && e.tidied) o.tidied = true;
+      maybe(o, 'route', e.route?.map((p) => [r(p.x), r(p.y)]), !!e.route?.length);
+      maybe(o, 'tidied', whether(e.tidied, !!e.route?.length && e.tidied));
       return o;
     });
   }
@@ -254,13 +265,13 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
   if (shapes.length) {
     out.shapes = shapes.map((s) => {
       const o: Obj = { id: s.id, shape: s.type === 'shape' ? s.shape : s.type, text: s.text };
-      if (s.type === 'sticky' && s.done) o.done = true;
+      if (s.type === 'sticky') maybe(o, 'done', whether(s.done));
       if (s.type !== 'text') put(o, 'color', s.color);
-      if (s.fontSize) o.fontSize = s.fontSize;
+      maybe(o, 'fontSize', s.fontSize, !!s.fontSize);
       if (s.bold != null) o.bold = s.bold;
       if (s.type === 'shape') {
-        if (s.fill && s.fill !== 'tint') o.fill = s.fill;
-        if (s.dash) o.dash = true;
+        maybe(o, 'fill', s.fill, !!s.fill && s.fill !== 'tint');
+        maybe(o, 'dash', whether(s.dash));
       }
       o.pos = [r(s.x), r(s.y)];
       o.size = [r(s.w), r(s.h)];
@@ -275,24 +286,24 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
       put(o, 'label', e.label);
       put(o, 'note', e.note);
       if (e.stacked != null) o.stacked = e.stacked;
-      if (e.fontSize) o.fontSize = e.fontSize;
+      maybe(o, 'fontSize', e.fontSize, !!e.fontSize);
       if (e.arrow !== 'end') o.arrow = e.arrow;
-      if (e.color) o.color = e.color;
+      maybe(o, 'color', e.color, !!e.color);
       if (e.dash != null) o.dash = e.dash;
       if (e.labelAt != null) o.labelAt = e.labelAt;
-      if (e.route?.length) o.route = e.route.map((p) => [r(p.x), r(p.y)]);
-      if (e.route?.length && e.tidied) o.tidied = true;
+      maybe(o, 'route', e.route?.map((p) => [r(p.x), r(p.y)]), !!e.route?.length);
+      maybe(o, 'tidied', whether(e.tidied, !!e.route?.length && e.tidied));
       return o;
     });
   }
 
   const seqs = doc.nodes.filter((n) => n.type === 'sequence');
-  if (seqs.length) out.sequences = seqs.map((s) => ({ id: s.id, pos: [r(s.x), r(s.y)], ...(s.w > 0 || s.h > 0 ? { size: [r(s.w), r(s.h)] } : {}), ...(s.type === 'sequence' && s.fontSize ? { fontSize: s.fontSize } : {}), text: s.text }));
+  if (seqs.length) out.sequences = seqs.map((s) => ({ id: s.id, pos: [r(s.x), r(s.y)], ...((withIds ? s.w || s.h : s.w > 0 || s.h > 0) ? { size: [r(s.w), r(s.h)] } : {}), ...(s.type === 'sequence' ? optional('fontSize', s.fontSize, !!s.fontSize) : {}), text: s.text }));
 
   // Pictures are listed without their data so the text stays readable; applying
   // the YAML keeps each picture by id.
   const images = doc.nodes.filter((n) => n.type === 'image');
-  if (images.length) out.images = images.map((n) => ({ id: n.id, name: n.text, pos: [r(n.x), r(n.y)], size: [r(n.w), r(n.h)], ...(n.under ? { under: true } : {}), ...(n.opacity != null ? { opacity: n.opacity } : {}), ...(n.caption ? { caption: n.caption } : {}), ...(n.captionAt ? { captionAt: n.captionAt } : {}), ...(n.fontSize ? { fontSize: n.fontSize } : {}) }));
+  if (images.length) out.images = images.map((n) => ({ id: n.id, name: n.text, pos: [r(n.x), r(n.y)], size: [r(n.w), r(n.h)], ...optional('under', whether(n.under)), ...(n.opacity != null ? { opacity: n.opacity } : {}), ...(n.caption ? { caption: n.caption } : {}), ...optional('captionAt', n.captionAt, !!n.captionAt), ...optional('fontSize', n.fontSize, !!n.fontSize) }));
 
   // Half the size put on and taken off again leaves a rest in the last digits.
   const centre = (at: number, size: number): number => (withIds ? Math.round((at + size / 2) * 1e6) / 1e6 : r(at + size / 2));
@@ -305,7 +316,7 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
       const o: Obj = { id: n.id, pos: [r(n.x), r(n.y)], width: r(n.w), title: n.text };
       if (n.names && Object.keys(n.names).length) o.names = n.names;
       if (n.hidden?.length) o.hidden = n.hidden;
-      if (n.devices) o.devices = true;
+      maybe(o, 'devices', whether(n.devices));
       return o;
     });
   }
@@ -391,9 +402,13 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
   registerSignals(signals);
 
   const within = (n: number, least: number, most: number): number => (withIds ? n : Math.min(most, Math.max(least, n)));
+  // With ids, false and nothing at all are told apart, and a line or a device that holds a text left empty keeps it.
+  const flag = (v: unknown): boolean | undefined => (withIds && v === false ? false : v === true || undefined);
+  const optional = (v: unknown, old: unknown): string | undefined => (withIds && v === '' && old === '' ? '' : str(v) || undefined);
   const taken = idsFor(prev);
   if (withIds) for (const v of list(root.areas, 'areas')) if (isObj(v) && v.id != null) taken.add(str(v.id));
   const prevById = new Map(prev.nodes.map((n) => [n.id, n]));
+  const prevLines = new Map(prev.edges.map((e) => [e.id, e]));
   const nodes: Node[] = [];
   const unplaced = new Set<string>();
   const areaHint = new Map<string, string>();
@@ -421,6 +436,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     const id = claim(v.id, preset?.key ?? 'dev', `devices[${i}]`);
     const ports = portsListed(v, `devices[${i}]`, withIds);
     const old = prevById.get(id);
+    const held = old?.type === 'device' ? old : undefined;
     nodes.push({
       id,
       type: 'device',
@@ -430,7 +446,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
       text: str(v.name, preset?.name ?? id),
       maker: str(v.maker),
       model: str(v.model),
-      url: str(v.url) || undefined,
+      url: optional(v.url, held?.url),
       category: str(v.category, preset?.category ?? ''),
       note: str(v.note),
       ports,
@@ -438,10 +454,10 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
       capacity: typeof v.capacity === 'number' ? v.capacity : undefined,
       color: str(v.color) in PALETTE ? (str(v.color) as ColorKey) : undefined,
       qty: typeof v.qty === 'number' && (withIds || v.qty >= 1) ? (withIds ? v.qty : Math.round(v.qty)) : undefined,
-      vendor: str(v.vendor) || undefined,
-      venue: v.venue === true || undefined,
-      ip: str(v.ip) || undefined,
-      host: str(v.host) || undefined,
+      vendor: optional(v.vendor, held?.vendor),
+      venue: flag(v.venue),
+      ip: optional(v.ip, held?.ip),
+      host: optional(v.host, held?.host),
       price: typeof v.price === 'number' ? v.price : undefined,
       listOrder: typeof v.order === 'number' ? v.order : undefined,
       ...sharing(v, old),
@@ -463,12 +479,12 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     if (kind === 'sticky') {
       // When it was put on the board is not written out; it is kept from the sticky as it was.
       const was = prevById.get(id);
-      nodes.push({ ...base, type: 'sticky', color: color ?? 'yellow', fontSize, bold, done: v.done === true || undefined, at: was?.type === 'sticky' ? was.at : Date.now(), ...(was?.type === 'sticky' && was.on ? { on: was.on } : {}) });
+      nodes.push({ ...base, type: 'sticky', color: color ?? 'yellow', fontSize, bold, done: flag(v.done), at: was?.type === 'sticky' ? was.at : Date.now(), ...(was?.type === 'sticky' && was.on ? { on: was.on } : {}) });
     }
     else if (kind === 'text') nodes.push({ ...base, type: 'text', fontSize, bold });
     else {
-      const fill = ['solid', 'outline', 'none'].includes(str(v.fill)) ? (str(v.fill) as FillStyle) : undefined;
-      nodes.push({ ...base, type: 'shape', shape: SHAPE_KINDS.includes(kind as ShapeKind) ? (kind as ShapeKind) : 'rect', color: color ?? 'white', fill, dash: v.dash === true || undefined, fontSize, bold });
+      const fill = ['solid', 'outline', 'none', ...(withIds ? ['tint'] : [])].includes(str(v.fill)) ? (str(v.fill) as FillStyle) : undefined;
+      nodes.push({ ...base, type: 'shape', shape: SHAPE_KINDS.includes(kind as ShapeKind) ? (kind as ShapeKind) : 'rect', color: color ?? 'white', fill, dash: flag(v.dash), fontSize, bold });
     }
     if (v.area) areaHint.set(id, str(v.area));
   });
@@ -484,7 +500,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     if (!isObj(v)) throw new Error(`legends[${i}]: マップではありません`);
     const id = claim(v.id, 'legend', `legends[${i}]`);
     const names = isObj(v.names) ? Object.fromEntries(Object.entries(v.names).map(([k, name]) => [k.toLowerCase(), str(name)]).filter(([, name]) => name)) : {};
-    nodes.push({ id, type: 'legend', ...place(id, v.pos), w: typeof v.width === 'number' && isFinite(v.width) && (withIds || v.width >= 120) ? within(v.width, 120, 4000) : 200, h: 64, text: typeof v.title === 'string' ? v.title : '凡例', names: Object.keys(names).length ? names : undefined, hidden: arr(v.hidden).map((c) => str(c).toLowerCase()).filter(Boolean).length ? arr(v.hidden).map((c) => str(c).toLowerCase()).filter(Boolean) : undefined, devices: v.devices === true || undefined });
+    nodes.push({ id, type: 'legend', ...place(id, v.pos), w: typeof v.width === 'number' && isFinite(v.width) && (withIds || v.width >= 120) ? within(v.width, 120, 4000) : 200, h: 64, text: typeof v.title === 'string' ? v.title : '凡例', names: Object.keys(names).length ? names : undefined, hidden: arr(v.hidden).map((c) => str(c).toLowerCase()).filter(Boolean).length ? arr(v.hidden).map((c) => str(c).toLowerCase()).filter(Boolean) : undefined, devices: flag(v.devices) });
   });
 
   list(root.sequences, 'sequences').forEach((v, i) => {
@@ -501,7 +517,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     if (!src) return;
     const id = claim(v.id, 'img', `images[${i}]`);
     const size = nums(v.size, 2) ?? (old ? [old.w, old.h] : [200, 150]);
-    nodes.push({ id, type: 'image', ...place(id, v.pos), w: size[0], h: size[1], text: str(v.name), src, under: v.under === true || undefined, opacity: typeof v.opacity === 'number' ? v.opacity : undefined, caption: str(v.caption) || undefined, captionAt: v.captionAt === 'top' ? 'top' : undefined, fontSize: typeof v.fontSize === 'number' ? v.fontSize : undefined });
+    nodes.push({ id, type: 'image', ...place(id, v.pos), w: size[0], h: size[1], text: str(v.name), src, under: flag(v.under), opacity: typeof v.opacity === 'number' ? v.opacity : undefined, caption: str(v.caption) || undefined, captionAt: v.captionAt === 'top' || (withIds && v.captionAt === 'bottom') ? v.captionAt : undefined, fontSize: typeof v.fontSize === 'number' ? v.fontSize : undefined });
   });
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -598,29 +614,31 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     if (turned) [from, to] = [to, from];
     const e = makeEdge(taken, from, to, given || portSignal(from) || portSignal(to) || 'other');
     keepId(e, v);
+    const held = prevLines.get(e.id);
     e.length = typeof v.length === 'number' ? v.length : null;
     e.label = str(v.label);
     e.note = str(v.note);
-    e.cableId = str(v.cableId) || undefined;
+    e.cableId = optional(v.cableId, held?.cableId);
     if (typeof v.showId === 'boolean') e.showId = v.showId;
     if (typeof v.showLength === 'boolean') e.showLength = v.showLength;
     if (typeof v.stacked === 'boolean') e.stacked = v.stacked;
     if (typeof v.showProtocol === 'boolean') e.showProtocol = v.showProtocol;
     if (typeof v.fontSize === 'number' && (withIds || v.fontSize > 0)) e.fontSize = v.fontSize;
-    e.spec = str(v.spec) || undefined;
+    e.spec = optional(v.spec, held?.spec);
     if (named && !e.spec && !cableKind(nodes, e)) e.spec = named;
-    e.maker = str(v.maker) || undefined;
-    e.model = str(v.model) || undefined;
-    e.url = str(v.url) || undefined;
+    e.maker = optional(v.maker, held?.maker);
+    e.model = optional(v.model, held?.model);
+    e.url = optional(v.url, held?.url);
     if (v.arrow === 'end' || v.arrow === 'both') e.arrow = v.arrow;
     if (typeof v.dash === 'boolean') e.dash = v.dash;
-    if (HEX.test(str(v.color))) e.color = str(v.color);
+    if (HEX.test(str(v.color)) || (withIds && v.color === '' && held?.color === '')) e.color = str(v.color);
     if (typeof v.tag === 'boolean') e.tag = v.tag;
     if (typeof v.labelAt === 'number') e.labelAt = within(v.labelAt, 0.04, 0.96);
     // Hand-placed bends only make sense while the layout they were drawn for is kept.
     const bends = relayout ? [] : arr(v.route).map((p) => nums(p, 2)).filter((p): p is number[] => !!p);
     if (bends.length >= (withIds ? 1 : 2)) e.route = bends.map(([x, y]) => ({ x, y }));
-    if (e.route && v.tidied === true) e.tidied = true;
+    else if (withIds && Array.isArray(v.route) && !v.route.length && held?.route && !held.route.length) e.route = [];
+    if (e.route || (withIds && (v.tidied === false || held?.tidied))) e.tidied = flag(v.tidied);
     // Turned round: its bends and its label's place run the other way too.
     if (turned) {
       if (e.route) e.route.reverse();
@@ -634,18 +652,20 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     const where = `flows[${i}]`;
     const e = makeEdge(taken, resolve(v.from, where, 'right', 'other'), resolve(v.to, where, 'left', 'other'), 'flow');
     keepId(e, v);
+    const held = prevLines.get(e.id);
     e.label = str(v.label);
     e.note = str(v.note);
     if (typeof v.stacked === 'boolean') e.stacked = v.stacked;
     if (typeof v.fontSize === 'number' && (withIds || v.fontSize > 0)) e.fontSize = v.fontSize;
     if (v.arrow === 'none' || v.arrow === 'both') e.arrow = v.arrow;
-    if (HEX.test(str(v.color))) e.color = str(v.color);
+    if (HEX.test(str(v.color)) || (withIds && v.color === '' && held?.color === '')) e.color = str(v.color);
     if (typeof v.dash === 'boolean') e.dash = v.dash;
     if (typeof v.labelAt === 'number') e.labelAt = within(v.labelAt, 0.04, 0.96);
     // Hand-placed bends, as for cables (and dropped the same way by a fresh layout).
     const bends = relayout ? [] : arr(v.route).map((p) => nums(p, 2)).filter((p): p is number[] => !!p);
     if (bends.length >= (withIds ? 1 : 2)) e.route = bends.map(([x, y]) => ({ x, y }));
-    if (e.route && v.tidied === true) e.tidied = true;
+    else if (withIds && Array.isArray(v.route) && !v.route.length && held?.route && !held.route.length) e.route = [];
+    if (e.route || (withIds && (v.tidied === false || held?.tidied))) e.tidied = flag(v.tidied);
     holdSides(e, v, withIds);
     edges.push(e);
   });
