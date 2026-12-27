@@ -203,6 +203,12 @@ export function store(root: string) {
     return hit ? path.join(root, hit) : null;
   };
   const readAt = (dir: string): Stored => JSON.parse(fs.readFileSync(path.join(dir, 'board.json'), 'utf8'));
+  const infoAt = (folder: string): BoardFile => {
+    const file = path.join(root, folder, 'board.json');
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (typeof doc?.id !== 'string') throw new Error('no id');
+    return { id: doc.id, title: doc.meta?.title ?? folder, project: doc.meta?.project || undefined, kind: doc.kind || undefined, updated: fs.statSync(file).mtimeMs, serial: readSerial(doc.serial), folder };
+  };
   const serialAt = (dir: string | null): number => {
     if (!dir) return 0;
     try {
@@ -241,17 +247,25 @@ export function store(root: string) {
     list(): BoardFile[] {
       return dirs()
         .flatMap((d) => {
-          const file = path.join(root, d, 'board.json');
           try {
-            const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
-            if (typeof doc?.id !== 'string') throw new Error('no id');
-            return [{ id: doc.id as string, title: (doc.meta?.title as string) ?? d, project: (doc.meta?.project as string) || undefined, kind: (doc.kind as string) || undefined, updated: fs.statSync(file).mtimeMs, serial: readSerial(doc.serial), folder: d }];
+            return [infoAt(d)];
           } catch (e) {
             console.warn(`[keito] skipped ${path.join(d, 'board.json')}: ${e instanceof Error ? e.message : e}`);
             return [];
           }
         })
         .sort((a, b) => b.updated - a.updated);
+    },
+
+    unreadable(): string[] {
+      return dirs().filter((d) => {
+        try {
+          infoAt(d);
+          return false;
+        } catch {
+          return true;
+        }
+      });
     },
 
     read(id: string): Stored | null {

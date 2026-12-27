@@ -44,6 +44,7 @@ function desktopBackend(folder: string): Backend {
     folder,
     assets: true,
     list: async () => (await invoke<BoardInfo[]>('list_boards')).map((b) => ({ ...b, kind: boardKind(b.kind) })),
+    unreadable: () => invoke('unreadable_boards'),
     load: async (id) => {
       const text = await invoke<string | null>('load_board', { id });
       if (text == null) return null;

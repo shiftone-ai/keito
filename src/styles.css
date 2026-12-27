@@ -1833,6 +1833,17 @@ body.row-dragging .lists td.editable:hover {
   width: min(980px, 94vw);
   height: min(640px, 88vh);
 }
+.boards .unreadable {
+  flex: none;
+  max-height: 96px;
+  overflow: auto;
+  margin: 12px 14px 0;
+}
+.boards .unreadable ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
 .boards .projects {
   overflow: auto;
 }

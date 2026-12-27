@@ -131,6 +131,11 @@ pub async fn list_boards(boards: State<'_, Boards>) -> Result<Vec<BoardInfo>, St
     Ok(boards.store().list())
 }
 
+#[tauri::command]
+pub async fn unreadable_boards(boards: State<'_, Boards>) -> Result<Vec<String>, String> {
+    Ok(boards.store().unreadable())
+}
+
 /// The board's file as it is (the page reads it the way it reads any stored board).
 #[tauri::command]
 pub async fn load_board(boards: State<'_, Boards>, id: String) -> Result<Option<String>, String> {
