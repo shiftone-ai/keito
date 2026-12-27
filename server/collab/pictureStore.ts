@@ -108,6 +108,9 @@ export function pictureStore(engine: PictureEngine, limits: { perProject: number
     /** A picture of a project as kept; null for none of that name. */
     get: (project: string, name: string): Promise<Uint8Array | null> => engine.read(project, name),
 
+    /** Do `work`, given the names of the pictures kept of a project, in turn with the pictures put and taken off: they are still kept as it ends. */
+    withKept: <T>(project: string, work: (names: ReadonlySet<string>) => T): Promise<T> => inTurn(async () => work(new Set((await keptOf(project)).sizes.keys()))),
+
     /** Hear of each picture put, kept before or not: `hear` is called as put is, before anything is awaited. */
     onPut(hear: (project: string, name: string) => void): void {
       hearPut = hear;

@@ -8,6 +8,10 @@ import { picturesIn } from './usedPictures';
 import type { CollabStore, KeptState } from './store';
 
 const digest = (of: string | Uint8Array): string => createHash('sha256').update(of).digest('hex');
+/** What a project prepared and not started yet has for its schema and for when it was initialized: a server of a version before there were any turns every client away from it. */
+const WAITING = { schema: 0, initializedAt: '' };
+/** The op a project was started by: no client's op, nor a command's, has a colon in it. */
+const START_OP = 'project:start';
 const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'editor');
 
 /**
@@ -98,8 +102,11 @@ export function openSqliteStore(file: string): CollabStore {
 
   const now = (): string => new Date().toISOString();
   const isDeleted = (id: string): boolean => !!sql.deletedAt.get(id)?.deleted_at;
+  const isWaiting = (id: string): boolean => sql.initializedAt.get(id)?.initialized_at === WAITING.initializedAt;
   const sql = {
     addProject: db.prepare('INSERT INTO projects (id, schema, initialized_at, state) VALUES (?, ?, ?, ?)'),
+    initializedAt: db.prepare('SELECT initialized_at FROM projects WHERE id = ?'),
+    start: db.prepare('UPDATE projects SET schema = ?, initialized_at = ?, state = ? WHERE id = ?'),
     addGrant: db.prepare('INSERT INTO grants (id, project, token_hash, created_at, role) VALUES (?, ?, ?, ?, ?)'),
     grantOf: db.prepare('SELECT id FROM grants WHERE token_hash = ?'),
     grant: db.prepare('SELECT project, role, revoked_at FROM grants WHERE id = ?'),
@@ -148,6 +155,27 @@ export function openSqliteStore(file: string): CollabStore {
       return seed;
     },
 
+    prepareProject(): string {
+      const id = randomUUID();
+      sql.addProject.run(id, WAITING.schema, WAITING.initializedAt, new Uint8Array());
+      return id;
+    },
+
+    isWaiting,
+
+    startProject<R extends string>(project: string, asked: string, make: () => Uint8Array, refusal: () => R | null): 'stored' | 'known' | 'started' | 'deleted' | R {
+      return inTransaction(() => {
+        const refused = refusal();
+        if (refused) return refused;
+        if (isDeleted(project)) return 'deleted';
+        const start = digest(asked);
+        if (!isWaiting(project)) return sql.op.get(project, START_OP)?.digest === start ? 'known' : 'started';
+        sql.start.run(SCHEMA, now(), make(), project);
+        sql.addOp.run(project, START_OP, now(), start);
+        return 'stored';
+      });
+    },
+
     addGrant(project: string, role: Role = 'editor'): { id: string; token: string } {
       const id = randomUUID();
       const token = randomBytes(32).toString('base64url');
@@ -174,7 +202,7 @@ export function openSqliteStore(file: string): CollabStore {
     },
 
     projectSchema(id: string): number | null {
-      const row = sql.schema.get(id);
+      const row = isWaiting(id) ? undefined : sql.schema.get(id);
       return row ? Number(row.schema) : null;
     },
 
@@ -193,7 +221,7 @@ export function openSqliteStore(file: string): CollabStore {
     },
 
     load(id: string): Uint8Array | null {
-      const row = sql.state.get(id);
+      const row = isWaiting(id) ? undefined : sql.state.get(id);
       if (!row) return null;
       const edits = sql.edits.all(id).map((r) => r.data as Uint8Array);
       return Y.mergeUpdates([row.state as Uint8Array, ...edits]);

@@ -22,6 +22,20 @@ export interface CollabStore {
   /** Make a new project with one board (a free board unless `kind` says) holding one shape, or on a sequence board the diagram one starts with; returns the ids it was given. */
   initProject(input: { title: string; board: string; shape: string; kind?: Doc['kind'] }): ProjectSeed;
 
+  /** Make a place for a project to be started in later (see `startProject`); returns its id. Until then it waits: it has no state, and is never taken for an empty project. */
+  prepareProject(): string;
+
+  /** Whether the project is prepared and not started yet (false for one of no such id). */
+  isWaiting(id: string): boolean;
+
+  /**
+   * Start a waiting project, once and for all, in the state `make` gives. `asked` is what it was asked
+   * to start with: 'known' when it was started with the same, 'started' when it was started otherwise.
+   * `make` is run in one with the write, and only for a waiting project; when it throws, the project
+   * goes on waiting. `refusal` and 'deleted' as for `commit`.
+   */
+  startProject<R extends string>(project: string, asked: string, make: () => Uint8Array, refusal: () => R | null): 'stored' | 'known' | 'started' | 'deleted' | R;
+
   /** A new invite to a project (an editor's unless `role` says); the secret is returned this once and kept only as a hash. */
   addGrant(project: string, role?: Role): { id: string; token: string };
 

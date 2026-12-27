@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import type { BoardKind } from '../model/kinds';
 import { startingNodes } from '../model/presets';
 import type { Doc, Node } from '../model/types';
+import { readSettings } from './boardSettings';
 import { addBoard, boardEntries, boardLines, boardNodes, liveBoard, putBoard } from './boards';
 import { boardsShowing, sharedDevices } from './devices';
 import { type BoardEdit, noEdit } from './edits';
@@ -16,12 +17,12 @@ import { validDrawing } from './valid';
  * not opened (the server turns the connection away, see server/collab/server.ts).
  *
  * project:   Y.Map { id, schema, title }
- * boards:    Y.Map<board id, Y.Map { id, title, kind, nodes: Y.Map<node id, Y.Map>, lines: Y.Map<line id, Y.Map> }>
+ * boards:    Y.Map<board id, Y.Map { id, title, kind, nodes: Y.Map<node id, Y.Map>, lines: Y.Map<line id, Y.Map>, settings: Y.Map }>
  * deletions: Y.Map<mark, board id>
  * devices:   Y.Map<key, Y.Map { text: Y.Text, maker, model, category, url, ip, host }>
  *
  * See nodes.ts for a node, lines.ts for a line, order.ts for the order they are drawn and listed in,
- * listOrder.ts for the orders of the lists put by hand. Which boards there are, and how one stays
+ * listOrder.ts for the orders of the lists put by hand, boardSettings.ts for a board's settings. Which boards there are, and how one stays
  * deleted, is boards.ts's; the devices placed on several boards as one, devices.ts's.
  */
 export const SCHEMA = 3;
@@ -36,13 +37,18 @@ export interface ProjectSeed {
 
 const META = 'project';
 
+/** Write a new project's id, schema and title, within the caller's transaction. */
+export function putProject(ydoc: Y.Doc, { id, title }: { id: string; title: string }): void {
+  const meta = ydoc.getMap<unknown>(META);
+  meta.set('id', id);
+  meta.set('schema', SCHEMA);
+  meta.set('title', title);
+}
+
 /** Write a new project into an empty Y.Doc: its id, schema and title, and one board holding its first node. */
 export function seedProject(ydoc: Y.Doc, seed: ProjectSeed): void {
   ydoc.transact(() => {
-    const meta = ydoc.getMap<unknown>(META);
-    meta.set('id', seed.id);
-    meta.set('schema', SCHEMA);
-    meta.set('title', seed.title);
+    putProject(ydoc, seed);
     const kind = seed.board.kind ?? 'free';
     const [first = { ...seed.shape, type: 'shape', shape: 'rect', color: 'white' } satisfies Node] = startingNodes(kind);
     putNodes(putBoard(ydoc, { ...seed.board, kind }), [{ ...first, id: seed.shape.id }]);
@@ -86,6 +92,7 @@ export function boardDoc(ydoc: Y.Doc, boardId: string): Doc | null {
     id: boardId,
     kind: board.kind,
     meta: { title: board.title, project: projectTitle(ydoc) },
+    ...readSettings(boardEntries(ydoc).get(boardId)),
     nodes: nodes ? readInOrder(nodes, nodeOf) : [],
     edges: lines ? readLines(lines) : [],
   };

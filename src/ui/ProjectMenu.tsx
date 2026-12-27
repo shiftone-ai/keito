@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { reachesStart } from '../collab/scope';
 import { SHARED_PROJECTS } from '../collab/trial';
 import { useStore } from '../model/store';
 import { getSetting, setSetting } from '../platform/io';
 import { openBoards } from './Boards';
 import { JoinProject } from './JoinProject';
+import { ShareProject } from './ShareProject';
 
 /** A project as last opened on this machine: when, and the board it was left on. */
 interface Visit {
@@ -35,8 +37,8 @@ const label = (p: string): string => p || '案件なし';
 /**
  * The project on screen, and a menu of the others to jump to: the last opened first (on this
  * machine), each opening on the board it was left on. 1–9 pick one, the arrows and Enter too.
- * The full list of projects and boards is one step further, at the foot, and joining a shared
- * project by its link last.
+ * The full list of projects and boards is one step further, at the foot, then sharing the project on
+ * screen, and joining a shared project by its link last.
  */
 export function ProjectMenu() {
   const st = useStore.getState;
@@ -45,6 +47,7 @@ export function ProjectMenu() {
   const collab = useStore((s) => s.collab);
   const [open, setOpen] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [at, setAt] = useState(0);
   // The row the keys act on, read by the key handler as it is now.
   const atRef = useRef(0);
@@ -68,7 +71,7 @@ export function ProjectMenu() {
     for (const b of boards) {
       const p = b.project?.trim() ?? '';
       // Not left out on a shared board: a project of this machine with the shared one's name is another project.
-      if ((!collab && p === mine) || b.id === doc.id) continue;
+      if (!collab && (p === mine || b.id === doc.id)) continue;
       const g = groups.get(p) ?? { count: 0, updated: 0, latest: b.id };
       if (b.updated > g.updated) Object.assign(g, { updated: b.updated, latest: b.id });
       g.count++;
@@ -88,7 +91,7 @@ export function ProjectMenu() {
 
   const go = (board: string) => {
     setOpen(false);
-    st().openBoard(board);
+    st().openLocalBoard(board);
   };
   const all = () => {
     setOpen(false);
@@ -98,8 +101,14 @@ export function ProjectMenu() {
     setOpen(false);
     setJoining(true);
   };
+  const share = () => {
+    setOpen(false);
+    setSharing(true);
+  };
+  const shareable = SHARED_PROJECTS && !collab && !!mine && reachesStart();
   const allRow = others.length;
-  const joinRow = allRow + 1;
+  const shareRow = shareable ? allRow + 1 : -1;
+  const joinRow = allRow + (shareable ? 2 : 1);
   const lastRow = SHARED_PROJECTS ? joinRow : allRow;
 
   // Said when it opens or closes: the field that takes the IME's typing on a selected shape lets go
@@ -120,6 +129,7 @@ export function ProjectMenu() {
       else if (e.key === 'Enter') {
         if (atRef.current < allRow) go(others[atRef.current].board);
         else if (atRef.current === allRow) all();
+        else if (atRef.current === shareRow) share();
         else join();
       }
       else if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.code === 'KeyK')) setOpen(false);
@@ -158,6 +168,11 @@ export function ProjectMenu() {
             <button role="menuitem" className={`project-item all${at === allRow ? ' on' : ''}`} onPointerEnter={() => setAt(allRow)} onClick={all}>
               すべての案件とボード…
             </button>
+            {shareable && (
+              <button role="menuitem" className={`project-item join${at === shareRow ? ' on' : ''}`} onPointerEnter={() => setAt(shareRow)} onClick={share}>
+                この案件を共有…
+              </button>
+            )}
             {SHARED_PROJECTS && (
               <button role="menuitem" className={`project-item join${at === joinRow ? ' on' : ''}`} onPointerEnter={() => setAt(joinRow)} onClick={join}>
                 共有案件に参加…
@@ -167,6 +182,7 @@ export function ProjectMenu() {
         </>
       )}
       {joining && <JoinProject close={() => setJoining(false)} />}
+      {sharing && <ShareProject title={mine} boards={here} close={() => setSharing(false)} />}
     </div>
   );
 }

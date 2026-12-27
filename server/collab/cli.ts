@@ -8,6 +8,8 @@
  *         [--keep-unused-pictures 30d]          … how long a picture no board uses is kept
  *   init <案件名> [--board <ボード名>]            make a shared project (one board, holding one shape or, on a sequence board, one diagram)
  *        [--kind system|software|sequence|free]  … the kind of board (default: free)
+ *   prepare                                     make a place for a project of someone's machine to be shared in:
+ *                                               an editor invited to it starts it from the app, once
  *   invite <案件 id> --role viewer|editor        make an invite to the project, to see it or edit it too
  *          [--server ws://…] [--app http://…]   … and print the link that joins it
  *   invites <案件 id>                            list the project's invites
@@ -100,6 +102,10 @@ if (command === 'serve') {
   const seed = store.initProject({ title: arg.trim(), board: values.board?.trim() || '配置', shape: '図形', kind });
   store.close();
   console.log(`案件を作りました: ${seed.title}\nproject: ${seed.id}\nboard: ${seed.board.id}`);
+} else if (command === 'prepare') {
+  const id = store.prepareProject();
+  store.close();
+  console.log(`共有先を用意しました（共有はまだ始まっていません）\nproject: ${id}\n（invite ${id} --role editor で参加リンクを作り、アプリの「この案件を共有…」に貼ると始まります）`);
 } else if (command === 'invite') {
   const id = project(arg);
   const { role } = values;
@@ -130,13 +136,13 @@ if (command === 'serve') {
   store.close();
   console.log(`案件を元に戻しました: ${id}`);
 } else {
-  fail('使い方: npm run collab -- serve | init <案件名> | invite <案件 id> --role viewer|editor | invites <案件 id> | revoke <招待 id> | delete <案件 id> | restore <案件 id>');
+  fail('使い方: npm run collab -- serve | init <案件名> | prepare | invite <案件 id> --role viewer|editor | invites <案件 id> | revoke <招待 id> | delete <案件 id> | restore <案件 id>');
 }
 
-/** The project id given to a command, once it is known to be one that `init` made. */
+/** The project id given to a command, once it is known to be one that `init` or `prepare` made. */
 function project(id: string | undefined): string {
   if (!id) fail(`案件 id を指定してください: ${command} <案件 id>`);
-  if (store.projectSchema(id) === null) fail(`案件 ${id} はありません（init で作った案件の id を指定してください）`);
+  if (store.projectSchema(id) === null && !store.isWaiting(id)) fail(`案件 ${id} はありません（init か prepare で作った案件の id を指定してください）`);
   return id;
 }
 

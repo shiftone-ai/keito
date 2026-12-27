@@ -77,7 +77,11 @@ const DENIALS: Record<string, string> = {
   'store-full': '共同編集先の空き容量が足りません',
 };
 
-async function denialOf(res: Response): Promise<string> {
+/** Send the server a picture of a project. */
+export const sendPicture = (join: SharedJoin, name: string, body: Blob): Promise<Response> =>
+  fetch(pictureAddress(join.server, join.project, name), { method: 'PUT', headers: { Authorization: `Bearer ${join.token}`, 'Content-Type': body.type }, body });
+
+export async function denialOf(res: Response): Promise<string> {
   const reason = ((await res.json().catch(() => ({}))) as { reason?: unknown }).reason;
   return (typeof reason === 'string' && DENIALS[reason]) || '案件の権限がありません';
 }
@@ -196,7 +200,7 @@ export function projectPictures(join: SharedJoin, device: PictureDevice | null, 
     update(p);
     let goOn = false;
     try {
-      const res = await fetch(address(p.name), { method: 'PUT', headers: { ...authorization, 'Content-Type': p.body!.type }, body: p.body });
+      const res = await sendPicture(join, p.name, p.body!);
       if (res.ok) {
         p.out = null;
         notify();

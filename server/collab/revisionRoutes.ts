@@ -14,6 +14,7 @@ const STATUS: Record<RevisionFailure, number> = {
   deleted: 403,
   'read-only': 403,
   schema: 409,
+  waiting: 409,
   missing: 404,
   malformed: 400,
   method: 405,

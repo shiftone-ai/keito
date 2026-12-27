@@ -1,5 +1,6 @@
 import type { ShareStatus, SharedJoin, Steps } from '../collab/client';
 import type { SharedBoardInfo } from '../collab/boards';
+import type { ProjectStart } from '../collab/startProtocol';
 import type { DeviceStore } from '../collab/kept';
 import type { PictureDevice, SharedPictures } from '../collab/pictures';
 import type { EditKind } from '../collab/scope';
@@ -199,6 +200,8 @@ export interface State {
   setDock(dock: Dock, on?: boolean): void;
   fit(): void;
   openBoard(id: string): void;
+  /** Open a board of this machine, also when a shared project on screen has one of the same id (it was started from it). */
+  openLocalBoard(id: string): void;
   newBoard(doc?: Doc): void;
   deleteBoard(id: string): void;
   /** Give every board of a project another project name (案件名). */
@@ -456,6 +459,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
         if (id === loading?.id) return;
         loading = undefined;
         if (!target.boards.open(id)) openLocal(id);
+      },
+      openLocalBoard: (id) => {
+        if (target.local) return get().openBoard(id);
+        if (id === loading?.id) return;
+        loading = undefined;
+        openLocal(id);
       },
       newBoard: (doc = emptyDoc()) => void run(async (b, current) => {
         const request = { id: doc.id };
@@ -841,7 +850,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const boards = await b.list();
     if (!active()) return;
     set({ boards });
-    if (current()) useStore.getState().openBoard(id);
+    if (current()) useStore.getState().openLocalBoard(id);
   }
 
   /** Run a storage action; a failure is said, and marks the board unsaved only if it is. */
@@ -1075,7 +1084,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     resetSession(doc, shown);
     target = localTarget;
     const back = edits.takeUp(shown);
-    set({ doc: shown, viewing: null, deleting: null, past: back?.past ?? [], future: back?.future ?? [], reloaded: back?.reloaded ?? [], selection: [], editing: null, others: [], placing: null, saving: 'saved', saveError: null, collab: null });
+    adopt(shown, () => set({ doc: shown, viewing: null, deleting: null, past: back?.past ?? [], future: back?.future ?? [], reloaded: back?.reloaded ?? [], selection: [], editing: null, others: [], placing: null, saving: 'saved', saveError: null, collab: null }));
     showAddress(doc.id);
     if (back) set({ view: back.view });
     else frame(useStore.getState().fit);
@@ -1158,6 +1167,40 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     } finally {
       if (!starting) endLoad(request);
     }
+  }
+
+  /** The boards of the project on screen, read from this machine's store once what is changed here is saved: asked again, they are the same to the byte. Rejects, in words for the user, when one cannot be read. */
+  async function projectToShare(b: Backend): Promise<ProjectStart> {
+    await boardTyping?.converting();
+    boardTyping?.commit();
+    if (!(await flushBeforeClose())) throw new Error('この端末に保存できていない変更があります');
+    const title = useStore.getState().doc.meta.project.trim();
+    const listed = (await b.list()).filter((info) => info.project?.trim() === title);
+    const boards = await Promise.all(
+      listed.map(async (info) => {
+        const board = await b.load(info.id).catch(() => null);
+        if (!board) throw new Error(`ボード「${info.title}」を読み込めません`);
+        return fitLegends(board);
+      }),
+    );
+    return { title, boards: boards.sort((x, y) => (x.id < y.id ? -1 : 1)) };
+  }
+
+  /**
+   * Share the project on screen, one of this machine, where `join` leads to (a project prepared for
+   * it), and open it there; whether it was. The boards here are only read: they stay as they are.
+   */
+  async function shareProject(join: SharedJoin): Promise<boolean> {
+    const b = backend;
+    if (!b || !target.local) return false;
+    try {
+      const { startSharing } = await import('../collab/startSharing');
+      await startSharing(join, await projectToShare(b), b.assetUrl);
+    } catch (e) {
+      if (active()) void tell(`${e instanceof Error ? e.message : String(e)}\n\n元の案件は変わっていません。`);
+      return false;
+    }
+    return active() && openCollab(join);
   }
 
   /**
@@ -1808,7 +1851,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   // Following a link or the back button to another board.
   onWindow('hashchange', () => {
     const id = boardInUrl();
-    if (id && useStore.getState().ready) useStore.getState().openBoard(id);
+    if (id && useStore.getState().ready) useStore.getState().openLocalBoard(id);
   });
 
   /** Take in the board as another writer left it, if nothing here is waiting to be saved. */
@@ -1871,8 +1914,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     unwatch = b.watch?.((news) => {
       const current = scope();
       const s = useStore.getState();
-      if (news.id === s.doc.id) {
-        if (save.storedAt() !== news.serial) target.local?.pickUp();
+      if (target.local && news.id === s.doc.id) {
+        if (save.storedAt() !== news.serial) target.local.pickUp();
       } else
         void b.list().then((boards) => {
           if (!active()) return;
@@ -2125,12 +2168,12 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     edits.clear();
   }
 
-  return { useStore, boot, openCollab, dispose, onOperation, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, planRestore, restoreShared, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
+  return { useStore, boot, openCollab, shareProject, dispose, onOperation, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, planRestore, restoreShared, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align };
 }
 
 /** The page's editor. */
 export const defaultSession = createEditSession({ page: true });
-export const { useStore, boot, openCollab, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, planRestore, restoreShared, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
+export const { useStore, boot, openCollab, shareProject, attachTyping, boardLoading, saveNow, flushBeforeClose, deletedBoards, restoreBoard, loadState, planRestore, restoreShared, showRect, reveal, centerOn, say, loadBoards, drawingScope, storeImage, copySelection, duplicateInPlace, duplicateSelection, duplicateBoard, pasteClipboard, restack, align } = defaultSession;
 
 /** The drawing on screen: an older state while one is opened from the history, else the board itself. */
 export const shownDoc = (s: Pick<State, 'doc' | 'viewing'>): Doc => s.viewing?.doc ?? s.doc;

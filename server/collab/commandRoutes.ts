@@ -20,6 +20,7 @@ const STATUS: Record<CommandFailure, number> = {
   deleted: 403,
   'read-only': 403,
   schema: 409,
+  waiting: 409,
   mismatch: 409,
   missing: 404,
   malformed: 400,
