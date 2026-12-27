@@ -342,9 +342,8 @@ describe('a shared board as YAML edited away from it', () => {
     await a.stored();
     const edited = yaml
       .replace(`name: ${pc.text}`, 'name: 本番PC')
-      .replace(`${port.name}:video`, 'SDI:video')
-      .replace(`${pc.id}.${port.name}`, `${pc.id}.SDI`)
-      .replace('type: video', 'type: video\n    length: 5')
+      .replace(`name: ${port.name}, type: video`, 'name: SDI, type: video')
+      .replace('    type: video\n', '    type: video\n    length: 5\n')
       .replace('devices:', 'devices:\n  - name: 予備\n    note: 控え');
     expect(await apply(edited, { op: 'yaml-1' })).toMatchObject({ code: 0, answer: { ok: true, status: 'saved', op: 'yaml-1' } });
     await until(() => a.device(pc.id)?.text === '本番PC', 5_000, 'the YAML to reach the editor');
@@ -477,7 +476,7 @@ describe('a shared board as YAML edited away from it', () => {
         withCable(`id: loop, from: ${pc}.HDMI, to: ${pc}.LAN`),
         withCable(`id: legend, from: ${pc}.HDMI, to: key`),
         withCable(`from: ${pc}.HDMI, to: ${monitor}, toSide: top`),
-        yaml.replace('type: video', 'type: lan'),
+        yaml.replace('    type: video\n', '    type: lan\n'),
         yaml.replace(`to: ${monitor}\n`, 'to: key\n'),
       ].map((edited) => apply(edited)),
     );
@@ -488,7 +487,7 @@ describe('a shared board as YAML edited away from it', () => {
       ['invalid', 'command.yaml.cables.old.to.port'],
       ['invalid', 'command.yaml.cables.old.to'],
     ]);
-    expect((await apply(yaml.replace('type: video', 'type: video\n    length: 5'))).code).toBe(0);
+    expect((await apply(yaml.replace('    type: video\n', '    type: video\n    length: 5\n'))).code).toBe(0);
     expect((await boardNow()).edges).toEqual([expect.objectContaining({ id: 'old', length: 5 })]);
   });
 });

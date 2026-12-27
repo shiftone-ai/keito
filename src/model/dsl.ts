@@ -140,7 +140,7 @@ function holdSides(e: Edge, v: Record<string, unknown>): void {
   if (side(v.toSide) && !e.to.port) e.to = { ...e.to, side: side(v.toSide), ...at(v.toAt) };
 }
 
-export function refOf(doc: Doc, end: EdgeEnd): string {
+function refOf(doc: Doc, end: EdgeEnd): string {
   const n = doc.nodes.find((x) => x.id === end.node);
   const port = n?.type === 'device' && end.port ? n.ports.find((p) => p.id === end.port) : undefined;
   if (!port || n?.type !== 'device') return end.node;
@@ -149,7 +149,10 @@ export function refOf(doc: Doc, end: EdgeEnd): string {
   return twins.length > 1 || !port.name.trim() ? `${end.node}.${port.name}#${twins.indexOf(port) + 1}` : `${end.node}.${port.name}`;
 }
 
-export function toYaml(doc: Doc): string {
+/** `withIds`: its ports and areas with their ids and the ends of its lines by those, as `fromYaml` reads them back. */
+export function toYaml(doc: Doc, withIds = false): string {
+  const portRow = (p: Port): unknown => (withIds ? { id: p.id, name: p.name, type: p.signal } : `${p.name}:${p.signal}`);
+  const endRow = (end: EdgeEnd): unknown => (withIds && end.port ? { device: end.node, port: end.port } : refOf(doc, end));
   const out: Obj = { title: doc.meta.title };
   if (doc.kind) out.kind = doc.kind;
   put(out, 'project', doc.meta.project);
@@ -167,7 +170,7 @@ export function toYaml(doc: Doc): string {
 
   const frames = doc.nodes.filter((n) => n.type === 'frame');
   if (frames.length) {
-    out.areas = frames.map((f) => ({ name: f.text, rect: [r(f.x), r(f.y), r(f.w), r(f.h)], ...(f.type === 'frame' ? { ...(f.color && f.color !== 'gray' ? { color: f.color } : {}), ...(f.fontSize ? { fontSize: f.fontSize } : {}), ...(f.bold != null ? { bold: f.bold } : {}) } : {}) }));
+    out.areas = frames.map((f) => ({ ...(withIds ? { id: f.id } : {}), name: f.text, rect: [r(f.x), r(f.y), r(f.w), r(f.h)], ...(f.type === 'frame' ? { ...(f.color && f.color !== 'gray' ? { color: f.color } : {}), ...(f.fontSize ? { fontSize: f.fontSize } : {}), ...(f.bold != null ? { bold: f.bold } : {}) } : {}) }));
   }
 
   const devices = doc.nodes.filter((n): n is DeviceNode => n.type === 'device');
@@ -191,8 +194,8 @@ export function toYaml(doc: Doc): string {
       put(o, 'watts', d.watts);
       put(o, 'capacity', d.capacity);
       if (d.color && d.color !== 'gray') o.color = d.color;
-      o.in = d.ports.filter((p) => p.side === 'left').map((p) => `${p.name}:${p.signal}`);
-      o.out = d.ports.filter((p) => p.side === 'right').map((p) => `${p.name}:${p.signal}`);
+      o.in = d.ports.filter((p) => p.side === 'left').map(portRow);
+      o.out = d.ports.filter((p) => p.side === 'right').map(portRow);
       o.pos = [r(d.x), r(d.y)];
       if (d.w !== 180) o.width = r(d.w);
       return o;
@@ -203,7 +206,7 @@ export function toYaml(doc: Doc): string {
   if (cables.length) {
     out.cables = cables.map((e) => {
       // The id goes along, so what is keyed by it (a list put in order by hand) survives a round trip.
-      const o: Obj = { id: e.id, from: refOf(doc, e.from), to: refOf(doc, e.to), type: e.signal, ...sidesOf(e) };
+      const o: Obj = { id: e.id, from: endRow(e.from), to: endRow(e.to), type: e.signal, ...sidesOf(e) };
       put(o, 'length', e.length);
       put(o, 'cableId', e.cableId);
       if (e.showId != null) o.showId = e.showId;
@@ -249,7 +252,7 @@ export function toYaml(doc: Doc): string {
   const flows = doc.edges.filter((e) => e.signal === 'flow');
   if (flows.length) {
     out.flows = flows.map((e) => {
-      const o: Obj = { id: e.id, from: refOf(doc, e.from), to: refOf(doc, e.to), ...sidesOf(e) };
+      const o: Obj = { id: e.id, from: endRow(e.from), to: endRow(e.to), ...sidesOf(e) };
       put(o, 'label', e.label);
       put(o, 'note', e.note);
       if (e.stacked != null) o.stacked = e.stacked;
@@ -292,6 +295,9 @@ export function toYaml(doc: Doc): string {
     Seq(_, node) {
       if (node.items.length && node.items.every((i) => isScalar(i))) node.flow = true;
     },
+    Map(_, node) {
+      if (withIds && (node.has('port') || (node.has('type') && node.items.length === 3))) node.flow = true;
+    },
   });
   return y.toString({ lineWidth: 0 });
 }
@@ -324,37 +330,38 @@ function readOrder(v: unknown): Record<string, string[]> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** The ports a device is listed with, or its preset stands for: not those added for a line that names another. */
-export function portsListed(v: Obj, where: string): Port[] {
+/** The ports a device is listed with, or its preset stands for; `withIds`, as `{ id, name, type }`. */
+function portsListed(v: Obj, where: string, withIds: boolean): Port[] {
   const preset = presetOf(str(v.preset));
   if (v.in === undefined && v.out === undefined && preset) return presetPorts(preset);
   let n = 0;
-  return [
-    ...list(v.in, `${where}.in`).map((s) => parsePort(str(s), 'left', `p${++n}`)),
-    ...list(v.out, `${where}.out`).map((s) => parsePort(str(s), 'right', `p${++n}`)),
-  ];
+  const read = (s: unknown, side: Port['side']): Port =>
+    withIds && isObj(s) ? { ...parsePort(`:${str(s.type)}`, side, str(s.id)), name: str(s.name) } : parsePort(str(s), side, `p${++n}`);
+  return [...list(v.in, `${where}.in`).map((s) => read(s, 'left')), ...list(v.out, `${where}.out`).map((s) => read(s, 'right'))];
 }
 
 /**
  * Build a doc from YAML. Nodes without `pos` keep their position from `prev`
  * (matched by id) unless `relayout`; anything still unplaced is auto-laid-out. A cable written from
- * an input to an output is turned round, but when `asWritten` one of `prev` or with an arrow is not,
- * and an end that names no port is given none.
+ * an input to an output is turned round.
+ *
+ * `withIds`: the text is one `toYaml` writes so. Its ports and areas have the ids they are listed
+ * with, an end that gives no port is given none, and a cable of `prev` or with an arrow is not turned.
  */
-export function fromYaml(src: string, prev: Doc, relayout = false, asWritten = false): Doc {
+export function fromYaml(src: string, prev: Doc, relayout = false, withIds = false): Doc {
   // Reading the YAML registers its own signal types so cables can use them. The registry is
   // global, so it goes back to what it was afterwards, whether or not the YAML was valid: the
   // store registers the new ones itself if the result is applied.
   const before = customSignals();
   try {
     // Old type names (hdmi, sdi, dp) anywhere else in it, colours included, come out as 映像.
-    return upgradeOrder(upgradeDoc(readYaml(src, prev, relayout, asWritten)));
+    return upgradeOrder(upgradeDoc(readYaml(src, prev, relayout, withIds)));
   } finally {
     registerSignals(before);
   }
 }
 
-function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean): Doc {
+function readYaml(src: string, prev: Doc, relayout: boolean, withIds: boolean): Doc {
   const root = parse(src);
   if (!isObj(root)) throw new Error('YAML のトップレベルはマップ（title: … など）にしてください');
 
@@ -369,6 +376,7 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
   registerSignals(signals);
 
   const taken = idsFor(prev);
+  if (withIds) for (const v of list(root.areas, 'areas')) if (isObj(v) && v.id != null) taken.add(str(v.id));
   const prevById = new Map(prev.nodes.map((n) => [n.id, n]));
   const nodes: Node[] = [];
   const unplaced = new Set<string>();
@@ -395,7 +403,7 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
     if (!isObj(v)) throw new Error(`devices[${i}]: マップではありません`);
     const preset = presetOf(str(v.preset));
     const id = claim(v.id, preset?.key ?? 'dev', `devices[${i}]`);
-    const ports = portsListed(v, `devices[${i}]`);
+    const ports = portsListed(v, `devices[${i}]`, withIds);
     const old = prevById.get(id);
     nodes.push({
       id,
@@ -483,6 +491,10 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges: Edge[] = [];
   const resolve = (ref: unknown, where: string, side: 'left' | 'right', signal: string, base?: string, held = false): EdgeEnd => {
+    if (withIds && isObj(ref)) {
+      if (!byId.has(str(ref.device))) throw new Error(`${where}: "${str(ref.device)}" という id の要素がありません`);
+      return { node: str(ref.device), port: str(ref.port) };
+    }
     // NFKC folds full-width alphanumerics / spaces / dots typed with an IME.
     const s = str(ref).normalize('NFKC').trim();
     const dot = s.indexOf('.');
@@ -560,11 +572,11 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
     const given = typed && currentSignal(typed);
     // With no type, a port-less start takes the signal of the port the cable goes to (from: hub,
     // to: pc.LAN is LAN): otherwise it would be held to the box itself, on whichever side is nearest.
-    let from = resolve(v.from, where, 'right', given || namedSignal(v.to) || 'other', named, asWritten || !!v.fromSide);
-    let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, asWritten || !!v.toSide);
+    let from = resolve(v.from, where, 'right', given || namedSignal(v.to) || 'other', named, withIds || !!v.fromSide);
+    let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, withIds || !!v.toSide);
     // A cable runs output → input, as when drawn in the app: written from an input to an output,
     // it is turned round (power is counted from its source).
-    const keepsWay = asWritten && (v.arrow === 'end' || prev.edges.some((x) => x.id === str(v.id).trim()));
+    const keepsWay = withIds && (v.arrow === 'end' || prev.edges.some((x) => x.id === str(v.id).trim()));
     const turned = !keepsWay && portSide(from) === 'left' && portSide(to) === 'right';
     if (turned) [from, to] = [to, from];
     const e = makeEdge(taken, from, to, given || portSignal(from) || portSignal(to) || 'other');
@@ -624,9 +636,9 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
   // Frames: explicit rect, else previous rect by name, else from the layout.
   const frames: FrameNode[] = [];
   const prevFrames = prev.nodes.filter((n): n is FrameNode => n.type === 'frame');
-  const addFrame = (name: string, rect: { x: number; y: number; w: number; h: number }, own = areaLook.get(name)) => {
-    const old = prevFrames.find((f) => f.text === name && !taken.has(f.id));
-    const id = old ? old.id : freshId(taken, 'area');
+  const addFrame = (name: string, rect: { x: number; y: number; w: number; h: number }, own = areaLook.get(name), given?: string) => {
+    const old = withIds ? undefined : prevFrames.find((f) => f.text === name && !taken.has(f.id));
+    const id = given ?? old?.id ?? freshId(taken, 'area');
     taken.add(id);
     // An area listed in the YAML takes its look from there; one that only exists through
     // a device's `area:` keeps the look it already had.
@@ -646,8 +658,8 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
     };
     areaLook.set(name, own);
     const rect = relayout || !isObj(v) ? null : nums(v.rect, 4);
-    const old = relayout ? undefined : prevFrames.find((f) => f.text === name);
-    if (rect) addFrame(name, { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }, own);
+    const old = relayout || withIds ? undefined : prevFrames.find((f) => f.text === name);
+    if (rect) addFrame(name, { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }, own, withIds && isObj(v) && v.id != null ? str(v.id) : undefined);
     else if (old) addFrame(name, { x: old.x, y: old.y, w: old.w, h: old.h });
     else pendingAreas.add(name);
   });
