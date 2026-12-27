@@ -24,6 +24,9 @@ apply は、YAML の base が示す時点の図、直した YAML、今の図を�
   - 直した項目をほかの人も変えていたときなどは、何も反映せず、reason が conflict になります。conflicts に、項目（at）と
     理由（kind）が並びます。changed: ほかの人も変えた、deleted: 対象が消えた、taken: 足した id が使われている、
     connected: 消す機材・ポートに線がつながった。changed では、base（基準版）・yaml（直した値）・now（今の値）も出ます。
+  - 線の両端・経路・ラベルの位置・矢印を双方が変えたとき、並び順を双方が変えたときも、合わせずに conflict になります。
+  - 同じ名前のポートやエリア枠のどれを変えたのかを判別できない YAML（invalid）、線の from・to が、取り出した時点と
+    別のポートを指す YAML（missing）は反映しません。
   - base がない YAML（no-base）、このボードのものでない base（unknown-base）、期限が切れた base（expired-base）は反映しません。
     base は、7 日のあいだ、ボードごとに新しい順に 50 件まで使えます。
   - 反映できなかったときと、反映したあとに続けて直すときは、yaml でもう一度取り出してから直します。

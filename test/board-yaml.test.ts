@@ -144,6 +144,7 @@ describe('a shared board as YAML', () => {
     const base = fromYaml('devices: [{ id: a, name: A, out: [LAN:lan], pos: [0, 0] }, { id: b, name: B, in: [LAN:lan], out: [LAN:lan], pos: [400, 0] }]\ncables: [{ id: e1, from: a.LAN, to: b.LAN#1, type: lan }]', blank());
     const yaml = writeBoardYaml(base, 'base').replace('in: [ LAN:lan', 'in: [ ETH:lan');
     expect(() => plan(yaml, base)).toThrow('missing: command.yaml.cables.e1.to.port');
+    expect(() => plan(yaml.replace('from: a.LAN\n    to: b.LAN#1', 'from: b.LAN#1\n    to: a.LAN'), base)).toThrow('missing: command.yaml.cables.e1.from.port');
     expect(plan(yaml.replace('b.LAN#1', 'b.ETH'), base).drawing.edges).toEqual(base.edges);
   });
 
@@ -153,15 +154,56 @@ describe('a shared board as YAML', () => {
     const ordering = (ids: string) => writeBoardYaml(base, 'base').replace('areas:', `listOrder:\n  equipment: ${ids}\nareas:`);
     expect(() => plan(ordering('[ a, b ]'), base, now)).toThrow('conflict: command.yaml');
     expect(plan(ordering('[ b, a ]'), base, now).drawing.listOrder).toEqual(now.listOrder);
+    const c = { ...base.nodes.find((n) => n.id === 'a')!, id: 'c' };
+    const more = { ...base, nodes: [...base.nodes, c], listOrder: { equipment: ['b', 'a', 'c'] } };
+    expect(() => plan(ordering('[ b, a ]'), base, more)).toThrow('conflict: command.yaml');
   });
 
-  it('moves a label to where the YAML shows it on a line someone else turned round since', () => {
+  it('tells of a line both changed the way of: turned round by someone else, with its bends or its label', () => {
     const doc = board();
-    const labelled = (labelAt?: number) => ({ ...doc, edges: doc.edges.map((e) => (e.id === 'e3' ? { ...e, arrow: 'end' as const, labelAt } : e)) });
-    const turned = (d: Doc, labelAt?: number) => ({ ...d, edges: d.edges.map((e) => (e.id === 'e3' ? { ...e, from: e.to, to: e.from, labelAt } : e)) });
-    const base = labelled(0.2);
-    const yaml = writeBoardYaml(base, 'base').replace('labelAt: 0.2', 'labelAt: 0.4');
-    expect(plan(yaml, base, turned(base, 0.8)).drawing.edges.find((e) => e.id === 'e3')).toMatchObject({ from: { node: 'b' }, to: { node: 'a' }, labelAt: 0.6 });
+    const [near, far] = [{ x: 10, y: 10 }, { x: 60, y: 90 }];
+    const base = { ...doc, edges: doc.edges.map((e) => (e.id === 'e3' ? { ...e, arrow: 'end' as const, labelAt: 0.2, route: [near, far] } : e)) };
+    const now = { ...base, edges: base.edges.map((e) => (e.id === 'e3' ? { ...e, from: e.to, to: e.from, labelAt: 0.8, route: [far, near] } : e)) };
+    const yaml = writeBoardYaml(base, 'base');
+    const turned = yaml.replace('from: a.LAN#2\n    to: b.LAN', 'from: b.LAN\n    to: a.LAN#2');
+    expect(turned).not.toBe(yaml);
+    for (const edited of [turned, yaml.replace('labelAt: 0.2', 'labelAt: 0.4')]) expect(() => plan(edited, base, now)).toThrow('conflict: command.yaml');
+    expect(plan(writeBoardYaml(now, 'base'), base, now).drawing.edges).toEqual(now.edges);
+  });
+
+  it('keeps the ids of two areas that change places, whatever someone else made of one of them', () => {
+    const base = fromYaml('areas: [{ name: 調整室, rect: [0, 0, 500, 500] }, { name: 倉庫, rect: [0, 600, 500, 500] }]', blank());
+    const now = { ...base, nodes: base.nodes.map((n) => (n.type === 'frame' && n.text === '調整室' ? { ...n, color: 'blue' as const } : n)) };
+    const yaml = writeBoardYaml(base, 'base').replace('[ 0, 0,', '[ 0, 1,').replace('[ 0, 600,', '[ 0, 0,').replace('[ 0, 1,', '[ 0, 600,');
+    const { drawing, texts } = plan(yaml, base, now);
+    expect(texts).toEqual([]);
+    expect(drawing.nodes).toEqual([{ ...now.nodes[0], y: 600 }, { ...now.nodes[1], y: 0 }]);
+  });
+
+  it('refuses to guess which of two ports of one name was taken off', () => {
+    const base = board();
+    expect(() => plan(writeBoardYaml(base, 'base').replace('IN:video, IN:video', 'IN:video'), base)).toThrow('invalid: command.yaml.devices.b.ports.IN');
+  });
+
+  it('takes a port renamed where it was listed for that port, though another goes by its old name', () => {
+    const base = board();
+    const { texts, drawing } = plan(writeBoardYaml(base, 'base').replace('IN:video, IN:video', 'SDI:video, IN:video').replace('b.IN#1', 'b.SDI').replace('b.IN#2', 'b.IN'), base);
+    const b = base.nodes.find((n): n is DeviceNode => n.id === 'b')!;
+    const first = [...b.ports].find((p) => p.name === 'IN')!;
+    expect(texts).toEqual([[{ id: 'b', field: 'port', port: first.id }, 'SDI']]);
+    expect(drawing.edges).toEqual(base.edges);
+  });
+
+  it('puts rows in another order only when no one put in rows or changed the order since', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    const [, e2] = /(  - id: e2\n(?: {4}.*\n)+)/.exec(yaml)!;
+    const reordered = yaml.replace(e2, '').replace('cables:\n', `cables:\n${e2}`);
+    const idsOf = (doc: Doc) => doc.edges.map((e) => e.id);
+    expect(idsOf(plan(reordered, base).drawing)).toEqual(['e2', 'e1', 'e3']);
+    const more = { ...base, edges: [...base.edges, { ...base.edges[1], id: 'e4' }] };
+    expect(() => plan(reordered, base, more)).toThrow('conflict: command.yaml');
+    expect(idsOf(plan(yaml.replace('cables:', 'cables:\n  - { id: e9, from: a.DP, to: b.IN#2, type: video }'), base, more).drawing)).toEqual(['e9', 'e1', 'e2', 'e3', 'e4']);
   });
 
   it('refuses to guess which of two areas of one name was taken off when the one left moved too', () => {

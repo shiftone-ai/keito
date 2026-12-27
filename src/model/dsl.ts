@@ -326,22 +326,23 @@ function readOrder(v: unknown): Record<string, string[]> | undefined {
 
 /**
  * Build a doc from YAML. Nodes without `pos` keep their position from `prev`
- * (matched by id) unless `relayout`; anything still unplaced is auto-laid-out.
+ * (matched by id) unless `relayout`; anything still unplaced is auto-laid-out. A cable written from
+ * an input to an output is turned round, but when `asWritten` one of `prev` or with an arrow is not.
  */
-export function fromYaml(src: string, prev: Doc, relayout = false): Doc {
+export function fromYaml(src: string, prev: Doc, relayout = false, asWritten = false): Doc {
   // Reading the YAML registers its own signal types so cables can use them. The registry is
   // global, so it goes back to what it was afterwards, whether or not the YAML was valid: the
   // store registers the new ones itself if the result is applied.
   const before = customSignals();
   try {
     // Old type names (hdmi, sdi, dp) anywhere else in it, colours included, come out as 映像.
-    return upgradeOrder(upgradeDoc(readYaml(src, prev, relayout)));
+    return upgradeOrder(upgradeDoc(readYaml(src, prev, relayout, asWritten)));
   } finally {
     registerSignals(before);
   }
 }
 
-function readYaml(src: string, prev: Doc, relayout: boolean): Doc {
+function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean): Doc {
   const root = parse(src);
   if (!isObj(root)) throw new Error('YAML のトップレベルはマップ（title: … など）にしてください');
 
@@ -558,7 +559,8 @@ function readYaml(src: string, prev: Doc, relayout: boolean): Doc {
     let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, !!v.toSide);
     // A cable runs output → input, as when drawn in the app: written from an input to an output,
     // it is turned round (power is counted from its source).
-    const turned = portSide(from) === 'left' && portSide(to) === 'right';
+    const keepsWay = asWritten && (v.arrow === 'end' || prev.edges.some((x) => x.id === str(v.id).trim()));
+    const turned = !keepsWay && portSide(from) === 'left' && portSide(to) === 'right';
     if (turned) [from, to] = [to, from];
     const e = makeEdge(taken, from, to, given || portSignal(from) || portSignal(to) || 'other');
     keepId(e, v);
