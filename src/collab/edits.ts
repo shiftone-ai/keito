@@ -22,9 +22,10 @@ export interface Items<T> {
   moves: Run[];
 }
 
-/** What an edit does to the order of a list put by hand (see Doc.listOrder): drops it first when `reset`, then moves the runs, putting there the things not in it yet. */
+/** What an edit does to the order of a list put by hand (see Doc.listOrder): drops it first when `reset`, takes the things `off` it, then moves the runs, putting there the things not in it yet. */
 export interface ListEdit {
   reset: boolean;
+  off: string[];
   moves: Run[];
 }
 
@@ -150,7 +151,7 @@ function itemsBetween<T extends { id: string }>(from: readonly T[], to: readonly
   return edit;
 }
 
-/** What changes the orders of the lists put by hand, from `from` to `to` (see Doc.listOrder): a list is put in order anew when something still on the board is no longer in it. */
+/** What changes the orders of the lists put by hand, from `from` to `to` (see Doc.listOrder). */
 function listsBetween({ listOrder: from = {} }: Doc, { listOrder: to = {}, nodes, edges }: Doc): Map<string, ListEdit> {
   const out = new Map<string, ListEdit>();
   const there = new Set([...nodes, ...edges].map((x) => x.id));
@@ -158,8 +159,8 @@ function listsBetween({ listOrder: from = {} }: Doc, { listOrder: to = {}, nodes
     const was = from[list] ?? [];
     const now = to[list] ?? [];
     if (same(was, now)) continue;
-    const reset = !now.length || was.some((id) => there.has(id) && !now.includes(id));
-    out.set(list, { reset, moves: runsBetween(reset ? [] : was, now) });
+    const off = now.length ? was.filter((id) => there.has(id) && !now.includes(id)) : [];
+    out.set(list, { reset: !now.length, off, moves: runsBetween(was.filter((id) => !off.includes(id)), now) });
   }
   return out;
 }
@@ -227,7 +228,11 @@ function mergeLists(first: Map<string, ListEdit>, second: Map<string, ListEdit>)
   const out = new Map(first);
   for (const [list, edit] of second) {
     const was = out.get(list);
-    out.set(list, !was || edit.reset ? edit : { reset: was.reset, moves: [...was.moves, ...edit.moves] });
+    if (!was || edit.reset) out.set(list, edit);
+    else {
+      const moved = was.moves.map((run) => ({ ...run, ids: run.ids.filter((id) => !edit.off.includes(id)) }));
+      out.set(list, { reset: was.reset, off: [...was.off, ...edit.off], moves: [...moved, ...edit.moves] });
+    }
   }
   return out;
 }
@@ -265,8 +270,8 @@ function withItems<T extends { id: string }>(list: readonly T[], edit: Items<T>)
 /** The lists' orders with an edit of them on top. */
 function withLists(order: Doc['listOrder'], lists: Map<string, ListEdit>): Doc['listOrder'] {
   const out = { ...order };
-  for (const [list, { reset, moves }] of lists) {
-    const ids = withRuns(reset ? [] : (out[list] ?? []), moves, true);
+  for (const [list, { reset, off, moves }] of lists) {
+    const ids = withRuns(reset ? [] : (out[list] ?? []).filter((id) => !off.includes(id)), moves, true);
     if (ids.length) out[list] = ids;
     else delete out[list];
   }

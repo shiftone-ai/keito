@@ -395,6 +395,21 @@ describe('a shared board as YAML edited away from it', () => {
     expect((await boardNow()).listOrder).toEqual({ equipment: [monitor] });
   });
 
+  it('leaves the places of the other rows as they are when it takes one out: a row brought back by undo stands where it did', async () => {
+    const a = await editor();
+    const [x, y, z] = [a.add('pc'), a.add('pc'), a.add('pc')].map((d) => d.id);
+    a.s().mutate((d) => ({ ...d, listOrder: { equipment: [x, y, z] } }));
+    a.s().mutate((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== y) }));
+    await a.stored();
+    const yaml = await yamlNow();
+    expect(yaml).toContain(`equipment: [ ${x}, ${z} ]`);
+    expect((await apply(yaml.replace(`equipment: [ ${x}, ${z} ]`, `equipment: [ ${z} ]`))).code).toBe(0);
+    await until(() => a.s().doc.listOrder?.equipment.length === 1, 5_000, 'the YAML to reach the editor');
+    a.s().undo();
+    await a.stored();
+    expect((await boardNow()).listOrder).toEqual({ equipment: [y, z] });
+  });
+
   it('lets one of two YAMLs changing one item at once in, and refuses the other', async () => {
     await saved({ type: 'addDevice', device: PC });
     const yaml = await yamlNow();

@@ -140,6 +140,36 @@ describe('a shared board as YAML', () => {
     expect(() => plan(yaml.replace('HDMI:video', 'SDI:video'), base)).toThrow('missing: command.yaml.cables.e1.to.port');
   });
 
+  it('refuses a cable left on a port renamed when another port goes by the old name', () => {
+    const base = fromYaml('devices: [{ id: a, name: A, out: [LAN:lan], pos: [0, 0] }, { id: b, name: B, in: [LAN:lan], out: [LAN:lan], pos: [400, 0] }]\ncables: [{ id: e1, from: a.LAN, to: b.LAN#1, type: lan }]', blank());
+    const yaml = writeBoardYaml(base, 'base').replace('in: [ LAN:lan', 'in: [ ETH:lan');
+    expect(() => plan(yaml, base)).toThrow('missing: command.yaml.cables.e1.to.port');
+    expect(plan(yaml.replace('b.LAN#1', 'b.ETH'), base).drawing.edges).toEqual(base.edges);
+  });
+
+  it('tells of a list two put in order at once when it had no order yet', () => {
+    const base = board();
+    const now = { ...base, listOrder: { equipment: ['b', 'a'] } };
+    const ordering = (ids: string) => writeBoardYaml(base, 'base').replace('areas:', `listOrder:\n  equipment: ${ids}\nareas:`);
+    expect(() => plan(ordering('[ a, b ]'), base, now)).toThrow('conflict: command.yaml');
+    expect(plan(ordering('[ b, a ]'), base, now).drawing.listOrder).toEqual(now.listOrder);
+  });
+
+  it('moves a label to where the YAML shows it on a line someone else turned round since', () => {
+    const doc = board();
+    const labelled = (labelAt?: number) => ({ ...doc, edges: doc.edges.map((e) => (e.id === 'e3' ? { ...e, arrow: 'end' as const, labelAt } : e)) });
+    const turned = (d: Doc, labelAt?: number) => ({ ...d, edges: d.edges.map((e) => (e.id === 'e3' ? { ...e, from: e.to, to: e.from, labelAt } : e)) });
+    const base = labelled(0.2);
+    const yaml = writeBoardYaml(base, 'base').replace('labelAt: 0.2', 'labelAt: 0.4');
+    expect(plan(yaml, base, turned(base, 0.8)).drawing.edges.find((e) => e.id === 'e3')).toMatchObject({ from: { node: 'b' }, to: { node: 'a' }, labelAt: 0.6 });
+  });
+
+  it('refuses to guess which of two areas of one name was taken off when the one left moved too', () => {
+    const doc = fromYaml('areas: [{ name: 機材室, rect: [0, 0, 500, 500] }, { name: 機材室, rect: [0, 600, 500, 500] }]', blank());
+    const yaml = writeBoardYaml(doc, 'base').replace(/  - name: 機材室\n    rect: \[ 0, 0, 500, 500 \]\n/, '').replace('0, 600,', '0, 650,');
+    expect(() => plan(yaml, doc)).toThrow('invalid: command.yaml.areas.機材室');
+  });
+
   it('keeps the id of the area left when another of its name is taken off', () => {
     const doc = fromYaml('areas: [{ name: 機材室, rect: [0, 0, 500, 500] }, { name: 機材室, rect: [0, 600, 500, 500] }]', blank());
     const yaml = writeBoardYaml(doc, 'base');

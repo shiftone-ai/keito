@@ -73,7 +73,7 @@ function keepOnly(map: YMap, ids: ReadonlySet<string>): void {
 
 function listsAsThen(now: Doc['listOrder'] = {}, then: Doc['listOrder'] = {}): BoardEdit['lists'] {
   const lists = [...new Set([...Object.keys(now), ...Object.keys(then)])].filter((list) => JSON.stringify(now[list]) !== JSON.stringify(then[list]));
-  return new Map(lists.map((list) => [list, { reset: true, moves: then[list] ? [{ ids: then[list], after: null, before: null }] : [] }]));
+  return new Map(lists.map((list) => [list, { reset: true, off: [], moves: then[list] ? [{ ids: then[list], after: null, before: null }] : [] }]));
 }
 
 /**
