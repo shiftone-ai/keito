@@ -180,18 +180,75 @@ describe('a shared board as YAML', () => {
     expect(drawing.nodes).toEqual([{ ...now.nodes[0], y: 600 }, { ...now.nodes[1], y: 0 }]);
   });
 
-  it('refuses to guess which of two ports of one name was taken off', () => {
-    const base = board();
-    expect(() => plan(writeBoardYaml(base, 'base').replace('IN:video, IN:video', 'IN:video'), base)).toThrow('invalid: command.yaml.devices.b.ports.IN');
+  it('refuses to guess which port is which when two go by one name before or after', () => {
+    const ports = (list: string) => `devices: [{ id: a, name: A, in: [${list}], pos: [0, 0] }]`;
+    const refused = (was: string, now: string) => {
+      const base = fromYaml(ports(was), blank());
+      const yaml = writeBoardYaml(base, 'base');
+      const edited = yaml.replace(/in: \[.*\]/, `in: [ ${now} ]`);
+      expect(edited).not.toBe(yaml);
+      expect(() => plan(edited, base), `${was} -> ${now}`).toThrow('invalid: command.yaml.devices.a.ports.');
+    };
+    refused('IN:video, IN:video', 'IN:video');
+    refused('IN:video, IN:video', 'SDI:video, IN:video');
+    refused('IN:video, IN:lan', 'IN:lan, IN:lan');
+    refused('IN:video, IN:lan', 'IN:lan, IN:video');
+    refused('HDMI:video', 'HDMI:video, HDMI:video');
+    refused('IN:video, IN:video, X:lan', 'IN:video, X:lan, IN:video');
+    refused('A:video, B:video', 'C:video, D:video');
+    refused('A:video, B:video', 'C:lan, B:video');
   });
 
-  it('takes a port renamed where it was listed for that port, though another goes by its old name', () => {
+  it('refuses to guess whether a port was renamed or moved from the other side', () => {
+    const base = fromYaml('devices: [{ id: a, name: A, in: [X:lan], out: [LAN:lan, OUT:lan], pos: [0, 0] }]', blank());
+    const yaml = writeBoardYaml(base, 'base');
+    expect(() => plan(yaml.replace('X:lan', 'LAN:lan').replace('out: [ LAN:lan, ', 'out: [ '), base)).toThrow('invalid: command.yaml.devices.a.ports.LAN');
+  });
+
+  it('leaves ports of one name as they are while others of the device change', () => {
     const base = board();
-    const { texts, drawing } = plan(writeBoardYaml(base, 'base').replace('IN:video, IN:video', 'SDI:video, IN:video').replace('b.IN#1', 'b.SDI').replace('b.IN#2', 'b.IN'), base);
-    const b = base.nodes.find((n): n is DeviceNode => n.id === 'b')!;
-    const first = [...b.ports].find((p) => p.name === 'IN')!;
-    expect(texts).toEqual([[{ id: 'b', field: 'port', port: first.id }, 'SDI']]);
+    const { drawing } = plan(writeBoardYaml(base, 'base').replace('IN:video, IN:video', 'NEW:video, IN:video, IN:video'), base);
+    const inputs = (doc: Doc) => doc.nodes.find((n): n is DeviceNode => n.id === 'b')!.ports.filter((p) => p.name === 'IN');
+    expect(inputs(drawing)).toEqual(inputs(base));
     expect(drawing.edges).toEqual(base.edges);
+  });
+
+  it('refuses a cable to one of two ports of a name that does not say which', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base').replace('cables:', 'cables:\n  - { id: e9, from: a.DP, to: b.IN, type: video }');
+    expect(() => plan(yaml, base)).toThrow('invalid: command.yaml.cables.e9.to.port');
+  });
+
+  it('keeps the ids of ports a preset stands for', () => {
+    const doc = fromYaml('devices: [{ id: a, preset: pc, name: A, pos: [0, 0] }]', blank());
+    const [a] = doc.nodes as DeviceNode[];
+    const base = { ...doc, nodes: [{ ...a, ports: a.ports.map((p) => ({ ...p, id: `own-${p.id}` })) }] };
+    const yaml = writeBoardYaml(base, 'base').replace(/ {4}in: .*\n {4}out: .*\n/, '    preset: pc\n');
+    expect(yaml).toContain('preset: pc');
+    expect(plan(yaml, base).drawing.nodes).toEqual(base.nodes);
+  });
+
+  it('changes one area of a name alone, and refuses to guess which of them was moved', () => {
+    const base = fromYaml('areas: [{ name: 室, rect: [0, 0, 500, 500], color: blue }, { name: 室, rect: [0, 600, 500, 500], color: green }]', blank());
+    const yaml = writeBoardYaml(base, 'base');
+    expect(plan(yaml.replace('color: blue', 'color: yellow'), base).drawing.nodes).toEqual([{ ...base.nodes[0], color: 'yellow' }, base.nodes[1]]);
+    expect(() => plan(yaml.replace('0, 600,', '0, 700,'), base)).toThrow('invalid: command.yaml.areas.室');
+    expect(() => plan(yaml.replace('blue', 'x').replace('green', 'blue').replace('color: x', 'color: green'), base)).toThrow('invalid: command.yaml.areas.室');
+  });
+
+  it('tells of a line put between two that no longer stand so, or that both made a flow in another place', () => {
+    const doc = fromYaml('shapes: [{ id: a, pos: [0, 0] }, { id: b, pos: [300, 0] }]\ncables: [{ id: c, from: a, to: b, type: lan }]\nflows: [{ id: f1, from: a, to: b }, { id: f2, from: a, to: b }]', blank());
+    const [c, f1, f2] = doc.edges;
+    const yaml = writeBoardYaml(doc, 'base');
+    const [, second] = /(  - id: f2\n(?: {4}.*\n)+)/.exec(yaml)!;
+    const between = yaml.replace(second, `  - { id: new, from: a, to: b }\n${second}`);
+    expect(() => plan(between, doc, { ...doc, edges: [c, f2, f1] })).toThrow('conflict: command.yaml');
+    const flow = { ...c, signal: 'flow', arrow: 'end' as const };
+    const cables = /cables:\n(?: .*\n)+/;
+    expect(yaml).toMatch(cables);
+    const both = yaml.replace(cables, '').replace(second, `  - { id: c, from: a, to: b }\n${second}`);
+    expect(() => plan(both, doc, { ...doc, edges: [flow, f1, f2] })).toThrow('conflict: command.yaml');
+    expect(plan(both, doc, { ...doc, edges: [f1, flow, f2] }).drawing.edges).toEqual([f1, flow, f2]);
   });
 
   it('puts rows in another order only when no one put in rows or changed the order since', () => {

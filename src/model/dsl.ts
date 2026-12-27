@@ -9,7 +9,7 @@ import { upgradeOrder } from './lists';
 import { boardKind } from './load';
 import { KINDS } from './kinds';
 import { upgradeDoc } from './video';
-import { type ColorKey, type CustomSignal, type DeviceNode, type Doc, type Edge, type EdgeEnd, type FillStyle, type FrameNode, type Node, SHAPE_KINDS, type ShapeKind } from './types';
+import { type ColorKey, type CustomSignal, type DeviceNode, type Doc, type Edge, type EdgeEnd, type FillStyle, type FrameNode, type Node, type Port, SHAPE_KINDS, type ShapeKind } from './types';
 import { PALETTE } from './signals';
 
 /** Schema reference shown in the editor and given to the AI. */
@@ -324,10 +324,22 @@ function readOrder(v: unknown): Record<string, string[]> | undefined {
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The ports a device is listed with, or its preset stands for: not those added for a line that names another. */
+export function portsListed(v: Obj, where: string): Port[] {
+  const preset = presetOf(str(v.preset));
+  if (v.in === undefined && v.out === undefined && preset) return presetPorts(preset);
+  let n = 0;
+  return [
+    ...list(v.in, `${where}.in`).map((s) => parsePort(str(s), 'left', `p${++n}`)),
+    ...list(v.out, `${where}.out`).map((s) => parsePort(str(s), 'right', `p${++n}`)),
+  ];
+}
+
 /**
  * Build a doc from YAML. Nodes without `pos` keep their position from `prev`
  * (matched by id) unless `relayout`; anything still unplaced is auto-laid-out. A cable written from
- * an input to an output is turned round, but when `asWritten` one of `prev` or with an arrow is not.
+ * an input to an output is turned round, but when `asWritten` one of `prev` or with an arrow is not,
+ * and an end that names no port is given none.
  */
 export function fromYaml(src: string, prev: Doc, relayout = false, asWritten = false): Doc {
   // Reading the YAML registers its own signal types so cables can use them. The registry is
@@ -383,14 +395,7 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
     if (!isObj(v)) throw new Error(`devices[${i}]: マップではありません`);
     const preset = presetOf(str(v.preset));
     const id = claim(v.id, preset?.key ?? 'dev', `devices[${i}]`);
-    let n = 0;
-    const ports =
-      v.in === undefined && v.out === undefined && preset
-        ? presetPorts(preset)
-        : [
-            ...list(v.in, `devices[${i}].in`).map((s) => parsePort(str(s), 'left', `p${++n}`)),
-            ...list(v.out, `devices[${i}].out`).map((s) => parsePort(str(s), 'right', `p${++n}`)),
-          ];
+    const ports = portsListed(v, `devices[${i}]`);
     const old = prevById.get(id);
     nodes.push({
       id,
@@ -555,8 +560,8 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
     const given = typed && currentSignal(typed);
     // With no type, a port-less start takes the signal of the port the cable goes to (from: hub,
     // to: pc.LAN is LAN): otherwise it would be held to the box itself, on whichever side is nearest.
-    let from = resolve(v.from, where, 'right', given || namedSignal(v.to) || 'other', named, !!v.fromSide);
-    let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, !!v.toSide);
+    let from = resolve(v.from, where, 'right', given || namedSignal(v.to) || 'other', named, asWritten || !!v.fromSide);
+    let to = resolve(v.to, where, 'left', given || portSignal(from) || 'other', named, asWritten || !!v.toSide);
     // A cable runs output → input, as when drawn in the app: written from an input to an output,
     // it is turned round (power is counted from its source).
     const keepsWay = asWritten && (v.arrow === 'end' || prev.edges.some((x) => x.id === str(v.id).trim()));
@@ -619,13 +624,13 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
   // Frames: explicit rect, else previous rect by name, else from the layout.
   const frames: FrameNode[] = [];
   const prevFrames = prev.nodes.filter((n): n is FrameNode => n.type === 'frame');
-  const addFrame = (name: string, rect: { x: number; y: number; w: number; h: number }) => {
+  const addFrame = (name: string, rect: { x: number; y: number; w: number; h: number }, own = areaLook.get(name)) => {
     const old = prevFrames.find((f) => f.text === name && !taken.has(f.id));
     const id = old ? old.id : freshId(taken, 'area');
     taken.add(id);
     // An area listed in the YAML takes its look from there; one that only exists through
     // a device's `area:` keeps the look it already had.
-    const look = areaLook.get(name) ?? { color: old?.color, fontSize: old?.fontSize, bold: old?.bold };
+    const look = own ?? { color: old?.color, fontSize: old?.fontSize, bold: old?.bold };
     frames.push({ id, type: 'frame', text: name, ...rect, ...look });
   };
   const areaLook = new Map<string, { color?: ColorKey; fontSize?: number; bold?: boolean }>();
@@ -634,14 +639,15 @@ function readYaml(src: string, prev: Doc, relayout: boolean, asWritten: boolean)
     const name = isObj(v) ? str(v.name) : str(v);
     // An area with no name has nothing to be found by, but kept where it was drawn it stays.
     if (!name && !(isObj(v) && nums(v.rect, 4))) return;
-    areaLook.set(name, {
+    const own = {
       color: isObj(v) && str(v.color) in PALETTE ? (str(v.color) as ColorKey) : undefined,
       fontSize: isObj(v) && typeof v.fontSize === 'number' ? v.fontSize : undefined,
       bold: isObj(v) && typeof v.bold === 'boolean' ? v.bold : undefined,
-    });
+    };
+    areaLook.set(name, own);
     const rect = relayout || !isObj(v) ? null : nums(v.rect, 4);
     const old = relayout ? undefined : prevFrames.find((f) => f.text === name);
-    if (rect) addFrame(name, { x: rect[0], y: rect[1], w: rect[2], h: rect[3] });
+    if (rect) addFrame(name, { x: rect[0], y: rect[1], w: rect[2], h: rect[3] }, own);
     else if (old) addFrame(name, { x: old.x, y: old.y, w: old.w, h: old.h });
     else pendingAreas.add(name);
   });
