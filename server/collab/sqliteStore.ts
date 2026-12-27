@@ -5,7 +5,7 @@ import { type ProjectSeed, SCHEMA, seedProject } from '../../src/collab/model';
 import type { Role } from '../../src/collab/protocol';
 import type { Doc, Revision } from '../../src/model/types';
 import { picturesIn } from './usedPictures';
-import type { CollabStore } from './store';
+import type { CollabStore, KeptState } from './store';
 
 const digest = (of: string | Uint8Array): string => createHash('sha256').update(of).digest('hex');
 const roleOf = (stored: unknown): Role => (stored === 'viewer' ? 'viewer' : 'editor');
@@ -128,6 +128,11 @@ export function openSqliteStore(file: string): CollabStore {
     nameRevision: db.prepare('UPDATE revisions SET name = ? WHERE project = ? AND id = ?'),
     revisionPictures: db.prepare('SELECT DISTINCT value AS name FROM revisions, json_each(revisions.pictures) WHERE project = ?'),
   };
+
+  function putState(project: string, board: string, { entry, drawing, drop }: KeptState): void {
+    sql.addRevision.run(project, board, entry.id, entry.at ?? now(), entry.name ?? null, entry.summary ?? '', entry.source ?? 'auto', entry.hash ?? '', JSON.stringify(drawing), JSON.stringify([...picturesIn(drawing)]));
+    drop.forEach((id) => sql.dropRevision.run(project, board, id));
+  }
 
   return {
     initProject(input: { title: string; board: string; shape: string; kind?: Doc['kind'] }): ProjectSeed {
@@ -259,13 +264,25 @@ export function openSqliteStore(file: string): CollabStore {
       return row ? (JSON.parse(String(row.drawing)) as Doc) : null;
     },
 
-    addRevision<R extends string>(project: string, board: string, { entry, drawing, drop }: { entry: Revision; drawing: Doc; drop: readonly string[] }, refusal: () => R | null = () => null): 'stored' | 'deleted' | R {
+    addRevision<R extends string>(project: string, board: string, state: KeptState, refusal: () => R | null = () => null): 'stored' | 'deleted' | R {
       return inTransaction(() => {
         const refused = refusal();
         if (refused) return refused;
         if (isDeleted(project)) return 'deleted';
-        sql.addRevision.run(project, board, entry.id, entry.at ?? now(), entry.name ?? null, entry.summary ?? '', entry.source ?? 'auto', entry.hash ?? '', JSON.stringify(drawing), JSON.stringify([...picturesIn(drawing)]));
-        drop.forEach((id) => sql.dropRevision.run(project, board, id));
+        putState(project, board, state);
+        return 'stored';
+      });
+    },
+
+    restoreBoard<F extends string, R extends string>(project: string, board: string, make: () => { update: Uint8Array; replaced: KeptState | null } | F, refusal: () => R | null): 'stored' | 'deleted' | F | R {
+      return inTransaction(() => {
+        const refused = refusal();
+        if (refused) return refused;
+        if (isDeleted(project)) return 'deleted';
+        const made = make();
+        if (typeof made === 'string') return made;
+        if (made.replaced) putState(project, board, made.replaced);
+        sql.addEdit.run(project, made.update);
         return 'stored';
       });
     },

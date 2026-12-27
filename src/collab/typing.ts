@@ -1,8 +1,8 @@
 import * as Y from 'yjs';
-import type { TextDelta } from '../model/delta';
+import { type TextDelta, changedPart } from '../model/delta';
 import type { TextAt, TextSession } from '../model/target';
 import { boardLines, boardNodes, liveBoard } from './boards';
-import type { TextPlace, YMap } from './entries';
+import { type TextPlace, type YMap, textOf } from './entries';
 import { lineTextPlace } from './lines';
 import { nodeTextPlace } from './nodes';
 
@@ -102,6 +102,13 @@ export function openText(text: Y.Text, context: TypingContext): TextSession {
 export function textAt(place: TextPlace | null): Y.Text | null {
   const text = place?.holder.get(place.key);
   return text instanceof Y.Text ? text : null;
+}
+
+/** Turn the text at `place` into `to` by the part of it that differs: what others type beside that is kept. */
+export function writeWhole(place: TextPlace, to: string): void {
+  const text = textAt(place);
+  if (text) text.applyDelta(changedPart(text.toString(), to) as never[]);
+  else if (textOf(place.holder.get(place.key)) !== to) place.holder.set(place.key, new Y.Text(to));
 }
 
 /**

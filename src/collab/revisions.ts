@@ -16,7 +16,14 @@ const FAILURES: Record<string, string> = {
   missing: 'このボードは共同編集先にありません',
   malformed: '名前が空か、長すぎます',
   failed: '共同編集先で履歴を読み書きできませんでした',
+  gone: 'この時点の図が履歴に残っていないか、ボードが共同編集先にありません',
 };
+
+/** A failure as the user is told it, by the reason the server gave. */
+const failureText = (reason: string): string => FAILURES[reason] ?? refusalText(refusalOf(reason));
+
+/** Why a board was not restored, as the user is told it, by the reason the server gave. */
+export const restoreFailureText = (reason: string): string => failureText(reason === 'missing' ? 'gone' : reason);
 
 /** What the server answered; rejects, in words for the user, when it turned the request away or was not reached. */
 async function ask<T>(address: string, init: RequestInit): Promise<T> {
@@ -26,7 +33,7 @@ async function ask<T>(address: string, init: RequestInit): Promise<T> {
   const body = (await res.json().catch(() => null)) as (T & { reason?: unknown }) | null;
   if (res.ok && body) return body;
   if (typeof body?.reason !== 'string') throw new Error(`サーバーの応答 ${res.status}`);
-  throw Object.assign(new Error(FAILURES[body.reason] ?? refusalText(refusalOf(body.reason))), { reason: body.reason });
+  throw Object.assign(new Error(failureText(body.reason)), { reason: body.reason });
 }
 
 /**
@@ -55,7 +62,18 @@ export function projectRevisions(join: SharedJoin, notify: () => void) {
     notify();
   }
 
+  /** One state of `board` as the server keeps it; null for one no longer kept. */
+  async function drawing(board: string, id: string): Promise<Doc | null> {
+    try {
+      return (await ask<RevisionDrawing>(address(board, id), { headers })).drawing;
+    } catch (e) {
+      if ((e as { reason?: string }).reason === 'missing') return null;
+      throw e;
+    }
+  }
+
   return {
+    drawing,
     /** Read the history of `board` from now on ('' for none). */
     watch(board: string): void {
       watched = board;
@@ -71,12 +89,8 @@ export function projectRevisions(join: SharedJoin, notify: () => void) {
     },
     /** One state of the board watched, as it was shown; null for one no longer kept. */
     async load(id: string): Promise<Doc | null> {
-      try {
-        return fitLegends((await ask<RevisionDrawing>(address(watched, id), { headers })).drawing);
-      } catch (e) {
-        if ((e as { reason?: string }).reason === 'missing') return null;
-        throw e;
-      }
+      const then = await drawing(watched, id);
+      return then && fitLegends(then);
     },
     /** Have the server keep `board` as it stands there under a name. */
     async keep(board: string, name: string): Promise<void> {

@@ -20,6 +20,11 @@
  * The server tells the clients of a project of each picture it newly keeps for it (`picture`, see
  * pictureRef.ts): one waiting for it fetches it then. It tells them of each change of a board's
  * history too (`revised`, see revisionProtocol.ts).
+ *
+ * A client asks for a board to be restored to a state of its history with `restore`, naming what its
+ * user was shown (`basis`, see restore.ts). The server makes the edit, stores it, and answers
+ * `restored` with it ahead of sending it to everyone as any other edit; `unrestored` says why nothing
+ * was changed. Not sent again by itself: once done, the board is no longer what the user was shown.
  */
 export interface Commit {
   type: 'commit';
@@ -144,4 +149,32 @@ export const writeRevised = (board: string): string => JSON.stringify({ type: 'r
 export function readRevised(text: string): string | null {
   const v = parse(text);
   return v?.type === 'revised' && typeof v.board === 'string' ? v.board : null;
+}
+
+/** A restore asked for, `ask` telling its answer from others. */
+export interface RestoreAsked {
+  ask: string;
+  board: string;
+  revision: string;
+  basis: string;
+}
+export type RestoreAnswer = { type: 'restored'; ask: string; update: Uint8Array } | { type: 'unrestored'; ask: string; reason: string };
+
+export const writeRestore = (asked: RestoreAsked): string => JSON.stringify({ type: 'restore', ...asked });
+
+/** A restore as asked for, or null for any other message (or anything malformed). */
+export function readRestore(text: string): RestoreAsked | null {
+  const v = parse(text);
+  if (v?.type !== 'restore') return null;
+  const { ask, board, revision, basis } = v;
+  return typeof ask === 'string' && typeof board === 'string' && typeof revision === 'string' && typeof basis === 'string' ? { ask, board, revision, basis } : null;
+}
+
+export const writeRestoreAnswer = (answer: RestoreAnswer): string => JSON.stringify(answer.type === 'restored' ? { ...answer, update: toBase64(answer.update) } : answer);
+
+export function readRestoreAnswer(text: string): RestoreAnswer | null {
+  const v = parse(text);
+  if (typeof v?.ask !== 'string') return null;
+  if (v.type === 'restored' && typeof v.update === 'string') return { type: 'restored', ask: v.ask, update: fromBase64(v.update) };
+  return v.type === 'unrestored' && typeof v.reason === 'string' ? { type: 'unrestored', ask: v.ask, reason: v.reason } : null;
 }
