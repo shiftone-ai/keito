@@ -69,6 +69,7 @@ function Trash({ done }: { done: () => void }) {
 
 function UnreadableBoards() {
   const boards = useStore((s) => s.boards);
+  const shared = useStore((s) => !!s.collab);
   const [folders, setFolders] = useState<string[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -85,11 +86,11 @@ function UnreadableBoards() {
     );
     return () => void (stale = true);
   }, [boards]);
-  if (error) return <p className="error unreadable">{error}</p>;
+  if (error) return <p className="error unreadable">読み込めないボードを確認できませんでした: {error}</p>;
   if (!folders.length) return null;
   return (
     <div className="error unreadable" role="status">
-      読み込めないボードが {folders.length} 件あります（フォルダ名）
+      {shared && 'この端末に、'}読み込めないボードが {folders.length} 件あります（フォルダ名）
       <ul>
         {folders.map((folder) => (
           <li key={folder}>{folder}</li>
