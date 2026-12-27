@@ -150,13 +150,16 @@ function itemsBetween<T extends { id: string }>(from: readonly T[], to: readonly
   return edit;
 }
 
-/** What changes the orders of the lists put by hand, from `from` to `to` (see Doc.listOrder). */
-function listsBetween(from: Doc['listOrder'] = {}, to: Doc['listOrder'] = {}): Map<string, ListEdit> {
+/** What changes the orders of the lists put by hand, from `from` to `to` (see Doc.listOrder): a list is put in order anew when something still on the board is no longer in it. */
+function listsBetween({ listOrder: from = {} }: Doc, { listOrder: to = {}, nodes, edges }: Doc): Map<string, ListEdit> {
   const out = new Map<string, ListEdit>();
+  const there = new Set([...nodes, ...edges].map((x) => x.id));
   for (const list of keysOf(from, to)) {
     const was = from[list] ?? [];
     const now = to[list] ?? [];
-    if (!same(was, now)) out.set(list, now.length ? { reset: false, moves: runsBetween(was, now) } : { reset: true, moves: [] });
+    if (same(was, now)) continue;
+    const reset = !now.length || was.some((id) => there.has(id) && !now.includes(id));
+    out.set(list, { reset, moves: runsBetween(reset ? [] : was, now) });
   }
   return out;
 }
@@ -178,7 +181,7 @@ export function editBetween(from: Doc, to: Doc, moved?: ReadonlySet<string>): Bo
   if (!nodes || !ports || !lines) return null;
   const firstKept = to.nodes.findIndex((n) => !nodes.add.includes(n));
   const underAll = new Set(to.nodes.slice(0, Math.max(0, firstKept)));
-  return { add: nodes.add.map((node) => ({ node, back: underAll.has(node) })), set: nodes.set, remove: nodes.remove, moves: nodes.moves, ports, lines, lists: listsBetween(from.listOrder, to.listOrder) };
+  return { add: nodes.add.map((node) => ({ node, back: underAll.has(node) })), set: nodes.set, remove: nodes.remove, moves: nodes.moves, ports, lines, lists: listsBetween(from, to) };
 }
 
 /** What changes the ports of each device kept, from `from` to `to` (see itemsBetween); null when one is changed in a way a shared board does not take. */

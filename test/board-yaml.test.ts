@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planYaml, writeBoardYaml } from '../src/collab/boardYaml';
+import type { CommandRefusal } from '../src/collab/commandRefusal';
 import { fromYaml } from '../src/model/dsl';
 import type { DeviceNode, Doc } from '../src/model/types';
 import { blank } from './helpers';
@@ -99,5 +100,64 @@ describe('a shared board as YAML', () => {
     const base = board();
     const yaml = writeBoardYaml(base, 'base');
     for (const name of ['', '    name:\n', '    name: ""\n']) expect(() => plan(yaml.replace('    name: A\n', name), base)).toThrow('required: command.yaml.devices.a.name');
+  });
+
+  it('puts a list back in its own order, or one row of it, only when no one put the list in another order since', () => {
+    const base = { ...board(), listOrder: { equipment: ['b', 'a'] } };
+    const yaml = writeBoardYaml(base, 'base');
+    const rows = /listOrder:\n {2}equipment: \[ b, a \]\n/;
+    expect(yaml).toMatch(rows);
+    const [none, one] = ['[]', '[ b ]'].map((order) => yaml.replace(rows, `listOrder:\n  equipment: ${order}\n`));
+    const orderOf = (edited: string, now?: Doc) => plan(edited, base, now).drawing.listOrder?.equipment;
+    expect([orderOf(none), orderOf(one)]).toEqual([[], ['b']]);
+    for (const edited of [none, one]) expect(() => plan(edited, base, { ...base, listOrder: { equipment: ['a', 'b'] } })).toThrow('conflict: command.yaml');
+  });
+
+  it('keeps which way a line runs, and so where its arrow points, when only its label moves', () => {
+    const doc = board();
+    const base = { ...doc, edges: doc.edges.map((e) => (e.id === 'e1' ? { ...e, arrow: 'end' as const, labelAt: 0.3 } : e)) };
+    const { drawing } = plan(writeBoardYaml(base, 'base').replace('labelAt: 0.3', 'labelAt: 0.4'), base);
+    expect(drawing.edges).toEqual(base.edges.map((e) => (e.id === 'e1' ? { ...e, labelAt: 0.4 } : e)));
+  });
+
+  it('points the arrow of a new cable at the end the YAML has it go to, and runs one without from output to input', () => {
+    const base = board();
+    const added = (arrow: string) => plan(writeBoardYaml(base, 'base').replace('cables:', `cables:\n  - { id: e9, from: b.IN#1, to: a.HDMI, type: video${arrow} }`), base).drawing.edges.find((e) => e.id === 'e9');
+    expect(added(', arrow: end')).toMatchObject({ from: { node: 'b' }, to: { node: 'a' }, arrow: 'end' });
+    expect(added('')).toMatchObject({ from: { node: 'a' }, to: { node: 'b' } });
+  });
+
+  it('refuses two lines under one id, naming the second', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base').replace('cables:', 'cables:\n  - { id: e3, from: a.DP, to: b.LAN, type: lan }');
+    expect(() => plan(yaml, base)).toThrow('malformed: command.yaml.cables[3].id');
+  });
+
+  it('refuses a cable added without the port it goes in, and one left on a port its device no longer lists', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    expect(() => plan(yaml.replace('cables:', 'cables:\n  - { id: e9, from: a, to: b.LAN, type: lan }'), base)).toThrow('invalid: command.yaml.cables.e9.from.port');
+    expect(() => plan(yaml.replace('HDMI:video', 'SDI:video'), base)).toThrow('missing: command.yaml.cables.e1.to.port');
+  });
+
+  it('keeps the id of the area left when another of its name is taken off', () => {
+    const doc = fromYaml('areas: [{ name: 機材室, rect: [0, 0, 500, 500] }, { name: 機材室, rect: [0, 600, 500, 500] }]', blank());
+    const yaml = writeBoardYaml(doc, 'base');
+    const first = /  - name: 機材室\n    rect: \[ 0, 0, 500, 500 \]\n/;
+    expect(yaml).toMatch(first);
+    expect(plan(yaml.replace(first, ''), doc).drawing.nodes).toEqual([doc.nodes[1]]);
+  });
+
+  it('tells the whole place of a thing both moved', () => {
+    const base = fromYaml('shapes: [{ id: s, pos: [80, 80] }]', blank());
+    const now = { ...base, nodes: base.nodes.map((n) => ({ ...n, y: 180 })) };
+    const conflicts = (() => {
+      try {
+        plan(writeBoardYaml(base, 'base').replace('[ 80, 80 ]', '[ 200, 80 ]'), base, now);
+      } catch (e) {
+        return (e as CommandRefusal).more.conflicts;
+      }
+    })();
+    expect(conflicts).toEqual([{ at: 'shapes.s.pos', kind: 'changed', base: [80, 80], yaml: [200, 80], now: [80, 180] }]);
   });
 });

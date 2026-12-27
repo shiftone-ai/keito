@@ -386,6 +386,15 @@ describe('a shared board as YAML edited away from it', () => {
     expect(storedEdits(data, seed.id)).toBe(stored);
   });
 
+  it('takes one row of a list out of the order the YAML gave it', async () => {
+    const [pc, monitor] = [await saved({ type: 'addDevice', device: PC }), await saved({ type: 'addDevice', device: MONITOR })];
+    const order = (yaml: string, ids: string) => yaml.replace(/listOrder:\n {2}equipment: .*\n/, '').replace('devices:', `listOrder:\n  equipment: [ ${ids} ]\ndevices:`);
+    expect((await apply(order(await yamlNow(), `${monitor}, ${pc}`))).code).toBe(0);
+    expect((await boardNow()).listOrder).toEqual({ equipment: [monitor, pc] });
+    expect((await apply(order(await yamlNow(), monitor))).code).toBe(0);
+    expect((await boardNow()).listOrder).toEqual({ equipment: [monitor] });
+  });
+
   it('lets one of two YAMLs changing one item at once in, and refuses the other', async () => {
     await saved({ type: 'addDevice', device: PC });
     const yaml = await yamlNow();
