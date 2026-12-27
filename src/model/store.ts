@@ -1189,18 +1189,28 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   /**
    * Share the project on screen, one of this machine, where `join` leads to (a project prepared for
    * it), and open it there; whether it was. The boards here are only read: they stay as they are.
+   * Called off by `closed`, or by another board put on screen: the server is not asked to start the
+   * project any more, or, asked already, the project is not opened.
    */
-  async function shareProject(join: SharedJoin): Promise<boolean> {
+  async function shareProject(join: SharedJoin, closed?: AbortSignal): Promise<boolean> {
     const b = backend;
     if (!b || !target.local) return false;
+    const current = scope();
+    const stopped = () => !current() || !!closed?.aborted;
+    let asking = false;
     try {
-      const { startSharing } = await import('../collab/startSharing');
-      await startSharing(join, await projectToShare(b), b.assetUrl);
+      const { sendPictures, startSharing } = await import('../collab/startSharing');
+      const asked = await sendPictures(join, await projectToShare(b), b.assetUrl, stopped);
+      if (stopped()) return false;
+      asking = true;
+      await startSharing(join, asked);
     } catch (e) {
-      if (active()) void tell(`${e instanceof Error ? e.message : String(e)}\n\n元の案件は変わっていません。`);
+      if (active() && (asking || !stopped())) void tell(`${e instanceof Error ? e.message : String(e)}\n\n元の案件は変わっていません。`);
       return false;
     }
-    return active() && openCollab(join);
+    if (!stopped()) return openCollab(join);
+    if (active()) void tell('共有は始まっています。開くには、「共有案件に参加…」に同じ参加リンクを貼ってください');
+    return false;
   }
 
   /**

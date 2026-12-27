@@ -7,19 +7,23 @@ import { composing } from './keys';
 /**
  * A window asking for a join link and opening the shared project it leads to by `open`, which tells
  * the user why when it cannot. The window stays until the project is on screen, the link's credential
- * then kept for the project's address to open it again (after ⌘R).
+ * then kept for the project's address to open it again (after ⌘R). Closed before that, it aborts the
+ * signal `open` was given.
  */
-export function JoinLinkDialog({ title, action, busy, open, close, children }: { title: string; action: string; busy: string; open: (join: SharedJoin) => Promise<boolean>; close: () => void; children?: ReactNode }) {
+export function JoinLinkDialog({ title, action, busy, open, close, children }: { title: string; action: string; busy: string; open: (join: SharedJoin, closed: AbortSignal) => Promise<boolean>; close: () => void; children?: ReactNode }) {
   const [link, setLink] = useState('');
   const [wrong, setWrong] = useState(false);
   const [joining, setJoining] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const opening = useRef<AbortController>(null);
   const said = useId();
   // The field that takes the IME's typing on a selected shape lets go of the focus while this is open (see Canvas's ImeCatcher).
   useEffect(() => {
     window.dispatchEvent(new Event('keito:overlay'));
     return () => void window.dispatchEvent(new Event('keito:overlay'));
   }, []);
+
+  useEffect(() => () => opening.current?.abort(), []);
 
   async function join(): Promise<void> {
     const found = readJoinLink(link);
@@ -28,7 +32,8 @@ export function JoinLinkDialog({ title, action, busy, open, close, children }: {
     setJoining(true);
     // Held on the field, not left on the page (where a click on 参加 puts it): the window's keys go on working.
     field.current?.focus();
-    const opened = await open(found);
+    opening.current = new AbortController();
+    const opened = await open(found, opening.current.signal);
     setJoining(false);
     if (!opened) {
       field.current?.select();

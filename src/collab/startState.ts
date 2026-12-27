@@ -35,16 +35,17 @@ const nameOf = (board: Doc, thing: Node | Edge): string => `${board.meta.title} 
 /** The one shared device each key of the boards' devices stands for: the version that wins on one machine too. Devices are one only by their key, never by their name. */
 function sharedDevicesOf(boards: Doc[]): Map<string, DeviceNode> {
   const named = catalog(boards);
-  const placed = boards.flatMap((board) => board.nodes.filter(canShare).flatMap((node) => (node.shared ? [{ board: board.id, kind: board.kind, node, shared: node.shared }] : [])));
+  const placed = boards.flatMap((board) => board.nodes.filter(canShare).flatMap((node) => (node.shared ? [{ board: board.id, title: board.meta.title, kind: board.kind, node, shared: node.shared }] : [])));
   const keys = new Set(placed.map((p) => p.shared));
   return new Map(
     [...keys].map((key) => {
       const copies = placed.filter((p) => p.shared === key);
       const { node } = (newest(named, key) ?? newest(copies, key))!;
-      const [host, another] = new Set(copies.flatMap((p) => p.node.runsOn ?? []));
-      if (another) throw new StartRefusal('hosts-differ', node.text.split('\n')[0].trim() || key);
+      const hosted = copies.filter((p) => p.node.runsOn && keys.has(p.node.runsOn));
+      const [host, another] = new Set(hosted.map((p) => p.node.runsOn!));
+      if (another) throw new StartRefusal('hosts-differ', `${node.text.split('\n')[0].trim() || key}（${[...new Set(hosted.map((p) => p.title))].join('・')}）`);
       const { host: _host, ip: _ip, runsOn: _runsOn, ...rest } = node;
-      return [key, host && keys.has(host) ? { ...rest, runsOn: host } : { ...node, runsOn: undefined }];
+      return [key, host ? { ...rest, runsOn: host } : { ...node, runsOn: undefined }];
     }),
   );
 }

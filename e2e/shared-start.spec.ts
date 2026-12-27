@@ -22,6 +22,47 @@ test.afterEach(async ({ request }) => {
 const shown = (page: Page, text: string) => page.locator('#canvas').getByText(text, { exact: true });
 const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#2563eb"/></svg>';
 
+test('closing the window while the pictures are sent starts nothing, and the same link starts the project later', async ({ page, request, baseURL }) => {
+  const name = 'a1b2c3d4e5f6a1b2c3d4e5f6.svg';
+  const url = `/api/boards/${BOARD}`;
+  const nodes = [makeImage(new Set(), { src: `asset:${name}`, w: 240, h: 120, name: '図面' }, 0, 0)];
+  await request.put(url, { headers: { 'If-Match': '*' }, data: { version: 1, id: BOARD, kind: 'free', meta: { title: '平面', project: '架空の移行' }, nodes, edges: [] } });
+  await request.put(`${url}/assets/${name}`, { data: Buffer.from(picture) });
+  const prepared = administer(data, (store) => {
+    const project = store.prepareProject();
+    return { project, link: `${baseURL}/#/s/${project}?${new URLSearchParams({ server: server.url, token: store.addGrant(project).token })}` };
+  });
+  const starts: string[] = [];
+  page.on('request', (r) => void (r.method() === 'POST' && r.url().endsWith('/start') && starts.push(r.url())));
+  let letGo = () => {};
+  const closed = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route(`**/pictures/${prepared.project}/**`, async (route) => {
+    await closed;
+    await route.continue();
+  });
+  const share = async () => {
+    await page.locator('.board-switch').click();
+    await page.getByRole('menuitem', { name: 'この案件を共有…' }).click();
+    await page.getByLabel('参加リンク').fill(prepared.link);
+    await page.getByRole('button', { name: '共有を始める' }).click();
+  };
+  await page.goto(`/#/b/${BOARD}`);
+  const sending = page.waitForRequest((r) => r.method() === 'PUT' && r.url().includes(`/pictures/${prepared.project}/`));
+  await share();
+  await sending;
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const sent = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().includes(`/pictures/${prepared.project}/`));
+  letGo();
+  await (await sent).finished();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve))));
+  expect(starts).toEqual([]);
+  expect(administer(data, (store) => store.isWaiting(prepared.project))).toBe(true);
+
+  await share();
+  await expect(page.locator('.board-switch')).toHaveText(/（共有中）/);
+});
+
 test('a project of this machine is shared from the project menu, joined in another browser with its picture, and is still here as it was', async ({ browser, page, request, baseURL }) => {
   const title = '架空の移行';
   const name = 'a1b2c3d4e5f6a1b2c3d4e5f6.svg';

@@ -214,6 +214,65 @@ describe('sharing a project of this machine', () => {
     expect(textOf(a.shared().get('board-free')).filter((t) => t === '失敗のあとの編集')).toHaveLength(1);
   });
 
+  it('starts nothing and stays on screen when it is called off, or another board opened, while the pictures are sent', async () => {
+    const real = globalThis.fetch;
+    const elsewhere = { ...blank('elsewhere'), meta: { title: '別のボード', project: '別の案件' } };
+    for (const leave of ['close', 'move']) {
+      vi.stubGlobal('fetch', real);
+      const join = prepared();
+      const a = await page([...project(), elsewhere]);
+      await a.open('board-free');
+      const closed = new AbortController();
+      const sent: string[] = [];
+      vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        sent.push(init?.method ?? 'GET');
+        const answered = await real(input, init);
+        if (init?.method === 'PUT') await (leave === 'close' ? closed.abort() : a.open('elsewhere'));
+        return answered;
+      });
+      expect(await a.session.shareProject(join, closed.signal)).toBe(false);
+      expect(sent).toContain('PUT');
+      expect(sent).not.toContain('POST');
+      expect(waits(join)).toBe(true);
+      expect(a.s().collab).toBeNull();
+      expect(a.s().doc.id).toBe(leave === 'close' ? 'board-free' : 'elsewhere');
+      expect(said).toEqual([]);
+    }
+  });
+
+  it('tells that the project started, without opening it, when it is called off once the server was asked', async () => {
+    const join = prepared();
+    const a = await page(project());
+    await a.open('board-0');
+    const closed = new AbortController();
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const answered = await real(input, init);
+      if (init?.method === 'POST') closed.abort();
+      return answered;
+    });
+    expect(await a.session.shareProject(join, closed.signal)).toBe(false);
+    expect(waits(join)).toBe(false);
+    expect(a.s().collab).toBeNull();
+    expect(said).toEqual([expect.stringContaining('共有は始まっています')]);
+  });
+
+  it('tells of a server that cannot start projects and of a refusal it does not know, apart from an answer that never came', async () => {
+    const join = prepared();
+    const a = await page(project());
+    await a.open('board-0');
+    const real = globalThis.fetch;
+    const answeringStart = (answer: () => Promise<Response>) => vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => (init?.method === 'POST' ? answer() : real(input, init)));
+    const toldOf = async (answer: () => Promise<Response>) => {
+      answeringStart(answer);
+      expect(await a.session.shareProject(join)).toBe(false);
+      return said.at(-1)!.split('\n\n')[0];
+    };
+    expect(await toldOf(() => real(`${server.url.replace(/^ws/, 'http')}/an-earlier-version`, { method: 'POST' }))).toContain('サーバーの更新');
+    for (const status of [413, 502]) expect(await toldOf(async () => new Response('<h1>nginx</h1>', { status }))).toContain('確認できません');
+    for (const reason of ['method', 'added-later']) expect(await toldOf(async () => Response.json({ ok: false, reason }))).not.toBe('');
+  });
+
   it('holds each thing once for two who join at once and edit it together, and for one who joins after a restart', async () => {
     const boards = project();
     const join = prepared();
@@ -346,7 +405,8 @@ describe('the start of a prepared project on the server', () => {
       const pc = (key: string): DeviceNode => ({ ...makeDevice(presetOf('pc')!, 0, 0, new Set()), id: key, shared: `sh_${key}` });
       return { ...onlyText(id, ''), nodes: [pc('pc1'), pc('pc2'), { ...pc('app'), text: '再生アプリ', runsOn: `sh_${host}` }] };
     };
-    expect(await post(join, [on('board-a', 'pc1'), on('board-b', 'pc2')])).toEqual({ ok: false, reason: 'hosts-differ', at: '再生アプリ' });
+    expect(await post(join, [on('board-a', 'pc1'), on('board-b', 'pc2')])).toEqual({ ok: false, reason: 'hosts-differ', at: '再生アプリ（board-a・board-b）' });
     expect(waits(join)).toBe(true);
+    expect(await post(join, [on('board-a', 'pc1'), on('board-b', 'removed')])).toEqual({ ok: true });
   });
 });
