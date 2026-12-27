@@ -1174,8 +1174,10 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     await boardTyping?.converting();
     boardTyping?.commit();
     if (!(await flushBeforeClose())) throw new Error('この端末に保存できていない変更があります');
-    const title = useStore.getState().doc.meta.project.trim();
+    const { id, meta } = useStore.getState().doc;
+    const title = meta.project.trim();
     const listed = (await b.list()).filter((info) => info.project?.trim() === title);
+    if (!listed.some((info) => info.id === id)) throw new Error(`ボード「${meta.title}」を読み込めません`);
     const boards = await Promise.all(
       listed.map(async (info) => {
         const board = await b.load(info.id).catch(() => null);
