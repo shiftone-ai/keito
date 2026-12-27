@@ -638,7 +638,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     const bends = relayout ? [] : arr(v.route).map((p) => nums(p, 2)).filter((p): p is number[] => !!p);
     if (bends.length >= (withIds ? 1 : 2)) e.route = bends.map(([x, y]) => ({ x, y }));
     else if (withIds && Array.isArray(v.route) && !v.route.length && held?.route && !held.route.length) e.route = [];
-    if (e.route || (withIds && (v.tidied === false || held?.tidied))) e.tidied = flag(v.tidied);
+    if (e.route ? flag(v.tidied) !== undefined : withIds && (v.tidied === false || held?.tidied)) e.tidied = flag(v.tidied);
     // Turned round: its bends and its label's place run the other way too.
     if (turned) {
       if (e.route) e.route.reverse();
@@ -665,7 +665,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     const bends = relayout ? [] : arr(v.route).map((p) => nums(p, 2)).filter((p): p is number[] => !!p);
     if (bends.length >= (withIds ? 1 : 2)) e.route = bends.map(([x, y]) => ({ x, y }));
     else if (withIds && Array.isArray(v.route) && !v.route.length && held?.route && !held.route.length) e.route = [];
-    if (e.route || (withIds && (v.tidied === false || held?.tidied))) e.tidied = flag(v.tidied);
+    if (e.route ? flag(v.tidied) !== undefined : withIds && (v.tidied === false || held?.tidied)) e.tidied = flag(v.tidied);
     holdSides(e, v, withIds);
     edges.push(e);
   });
