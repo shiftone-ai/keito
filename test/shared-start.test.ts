@@ -214,6 +214,38 @@ describe('sharing a project of this machine', () => {
     expect(textOf(a.shared().get('board-free')).filter((t) => t === '失敗のあとの編集')).toHaveLength(1);
   });
 
+  it('holds each thing once for two who join at once and edit it together, and for one who joins after a restart', async () => {
+    const boards = project();
+    const join = prepared();
+    const a = await page(boards);
+    await a.open('board-free');
+    expect(await a.session.shareProject(join)).toBe(true);
+    const [b, c] = await Promise.all([page(), page()]);
+    expect(await Promise.all([b, c].map((p) => p.session.openCollab(join)))).toEqual([true, true]);
+    for (const p of [b, c]) p.s().openBoard('board-free');
+    const [shape] = boards.at(-1)!.nodes;
+    const type = (p: typeof b, at: number, text: string) => {
+      const typing = p.s().typeInto({ id: shape.id, field: 'text' }, false)!;
+      typing.edit([...(at ? [{ retain: at }] : []), { insert: text }]);
+      typing.end(true);
+    };
+    type(b, 0, 'B');
+    type(c, shape.text.length, 'C');
+    c.s().updateNode(shape.id, { x: 480 } as Partial<Node>);
+    const typed = `B${shape.text}C`;
+    await Promise.all([b.stored(), c.stored()]);
+    const seen = (p: typeof b) => p.s().doc.nodes.find((n) => n.id === shape.id)!;
+    await until(() => [b, c].every((p) => seen(p).text === typed && seen(p).x === 480), 5_000, 'both edits to reach both');
+
+    await restart();
+    const d = await page();
+    expect(await d.session.openCollab(join)).toBe(true);
+    for (const board of boards) {
+      const wanted = board.nodes.map((n) => drawn(n.id === shape.id && board.id === 'board-free' ? { ...n, text: typed, x: 480 } : n));
+      expect(d.shared().get(board.id)!.nodes.map(drawn)).toEqual(wanted);
+    }
+  });
+
   it('shares an empty board, joined at once by two and again after a restart as the one empty board, which both then edit', async () => {
     const join = prepared();
     const a = await page([{ ...blank('board-empty'), meta: { title: '空のボード', project: TITLE } }]);
