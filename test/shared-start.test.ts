@@ -257,6 +257,29 @@ describe('sharing a project of this machine', () => {
     expect(said).toEqual([expect.stringContaining('共有は始まっています')]);
   });
 
+  it('tells that the project started, staying on screen, when it is called off or another board opened while the project is being joined', async () => {
+    const real = globalThis.fetch;
+    const elsewhere = { ...blank('elsewhere'), meta: { title: '別のボード', project: '別の案件' } };
+    for (const leave of ['close', 'move']) {
+      vi.stubGlobal('fetch', real);
+      said.length = 0;
+      const join = prepared();
+      const a = await page([...project(), elsewhere]);
+      await a.open('board-0');
+      const closed = new AbortController();
+      vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+        const answered = await real(input, init);
+        if (init?.method !== 'POST') return answered;
+        const answer: unknown = await answered.json();
+        return { ok: true, status: 200, json: async () => (setTimeout(() => void (leave === 'close' ? closed.abort() : a.open('elsewhere'))), answer) };
+      });
+      expect(await a.session.shareProject(join, closed.signal)).toBe(false);
+      expect(waits(join)).toBe(false);
+      expect(a.s().collab).toBeNull();
+      expect(said).toEqual([expect.stringContaining('共有は始まっています')]);
+    }
+  });
+
   it('tells of a server that cannot start projects and of a refusal it does not know, apart from an answer that never came', async () => {
     const join = prepared();
     const a = await page(project());

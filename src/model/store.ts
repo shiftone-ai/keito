@@ -1108,9 +1108,9 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
    * Open a shared project's board in place of the board on screen, once the server has let this page
    * in and sent the project; whether it was. Turned away (no grant for the project, another schema)
    * or not reached, the board on screen stays and the user is told why. A project with no board
-   * opens empty (see sharedTarget).
+   * opens empty (see sharedTarget). Called off by `closed` until then.
    */
-  async function openCollab(join: SharedJoin): Promise<boolean> {
+  async function openCollab(join: SharedJoin, closed?: AbortSignal): Promise<boolean> {
     const b = backend;
     const current = scope();
     if (!b) return false;
@@ -1118,7 +1118,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     const starting = !save.stored();
     const request = starting ? loading : { id: join.project };
     loading = request;
-    const superseded = () => !current() || (!starting && loading !== request);
+    const superseded = () => !!closed?.aborted || !current() || (!starting && loading !== request);
     try {
       // Loaded only when a shared project is opened: Yjs and the provider stay out of the app's first load.
       const { joinProject } = await import('../collab/client');
@@ -1208,8 +1208,8 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       if (active() && (asking || !stopped())) void tell(`${e instanceof Error ? e.message : String(e)}\n\n元の案件は変わっていません。`);
       return false;
     }
-    if (!stopped()) return openCollab(join);
-    if (active()) void tell('共有は始まっています。開くには、「共有案件に参加…」に同じ参加リンクを貼ってください');
+    if (!stopped() && (await openCollab(join, closed))) return true;
+    if (active() && stopped()) void tell('共有は始まっています。開くには、「共有案件に参加…」に同じ参加リンクを貼ってください');
     return false;
   }
 
