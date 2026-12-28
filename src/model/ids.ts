@@ -17,7 +17,8 @@ export function shareIds(board: string): () => void {
 /** The ids taken on a shared board: an id made from them is unique by chance, not by what is here. */
 class SharedIds extends Set<string> {}
 
-const idsFor = (doc: Doc): Set<string> => (sharedBoards.has(doc.id) ? new SharedIds() : new Set<string>());
+/** No ids yet, to make those of a board's things from (see freshId). */
+export const idsFor = (doc: Doc): Set<string> => (sharedBoards.has(doc.id) ? new SharedIds() : new Set<string>());
 
 export const allIds = (doc: Doc): Set<string> => {
   const ids = idsFor(doc);
