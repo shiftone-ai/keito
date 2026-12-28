@@ -23,13 +23,14 @@ function refusingUnreadable<T>(read: () => T): T {
     return read();
   } catch (e) {
     if (e instanceof CommandRefusal) throw e;
-    throw new CommandRefusal('malformed', 'command.yaml', { detail: e instanceof Error ? e.message : String(e) });
+    const detail = e instanceof ReferenceError ? 'エイリアス（*名前）は使えません。内容をそのまま書いてください' : e instanceof Error ? e.message : String(e);
+    throw new CommandRefusal('malformed', 'command.yaml', { detail });
   }
 }
 
-/** A board's YAML as data. */
+/** A board's YAML as data. An alias is refused: a few of them say more than the size of a request lets one write out. */
 export function readYamlRoot(yaml: string): Fields {
-  const root: unknown = refusingUnreadable(() => parse(yaml));
+  const root: unknown = refusingUnreadable(() => parse(yaml, { maxAliasCount: 0 }));
   return isFields(root) ? root : {};
 }
 
@@ -78,12 +79,33 @@ const TEXTS: Partial<Record<Node['type'], readonly string[]>> = { device: ['note
 const changedKeys = (was: object, now: object, apart: ReadonlySet<string>, like = same): string[] =>
   [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((key) => !apart.has(key) && !like((was as Fields)[key], (now as Fields)[key]));
 
-const ahead = (ids: readonly string[], id: string): string[] => ids.slice(0, ids.indexOf(id)).sort();
+/** Whether one of `ids` has other things ahead of it in `after` than in `before`. */
+function displaced(before: readonly string[], after: readonly string[], ids: ReadonlySet<string>): boolean {
+  const surplus = new Map<string, number>();
+  const count = (id: string | undefined, by: number): void => {
+    if (id === undefined) return;
+    const now = (surplus.get(id) ?? 0) + by;
+    if (now) surplus.set(id, now);
+    else surplus.delete(id);
+  };
+  const met = new Set<string>();
+  for (let i = 0; i < Math.max(before.length, after.length); i++) {
+    const [b, a] = [before[i], after[i]];
+    for (const id of [b, a]) {
+      if (id === undefined || met.has(id) || !ids.has(id)) continue;
+      if (b !== a || surplus.size) return true;
+      met.add(id);
+    }
+    count(b, 1);
+    count(a, -1);
+  }
+  return false;
+}
 
-/** Whether `yaml` has a row of `base` among other rows of it than it was. */
-function movedIn(base: readonly string[], yaml: readonly string[], id: string): boolean {
-  const [before, after] = [base.filter((x) => yaml.includes(x)), yaml.filter((x) => base.includes(x))];
-  return !same(ahead(before, id), ahead(after, id));
+/** Whether `yaml` has one of `ids`, rows of `base`, among other rows of it than it was. */
+function movedIn(base: readonly string[], yaml: readonly string[], ids: ReadonlySet<string>): boolean {
+  const [was, asked] = [new Set(base), new Set(yaml)];
+  return displaced(base.filter((x) => asked.has(x)), yaml.filter((x) => was.has(x)), ids);
 }
 
 /** What is not the thing's own to tell: its ports are told one by one, its height is worked out. */
@@ -124,7 +146,8 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
   const newPortId = (): string => `p-${uuid}-${++ports}`;
   const was = asRead(base);
   const lineRows = lineRowsOf(root);
-  const repeated = lineRows.findIndex(({ id }, i) => id && lineRows.findIndex((row) => row.id === id) !== i);
+  const firstRow = new Map(lineRows.map(({ id }, i): [string, number] => [id, i]).reverse());
+  const repeated = lineRows.findIndex(({ id }, i) => id && firstRow.get(id) !== i);
   if (repeated >= 0) {
     const cables = rowsOf(root, 'cables').length;
     const at = repeated < cables ? `cables[${repeated}]` : `flows[${repeated - cables}]`;
@@ -179,7 +202,7 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
     const current = now.filter((id) => there.has(id) || !had.has(id));
     const kept = new Set(wanted);
     const reordered = !same(wanted, before);
-    if (yaml.some((id) => had.has(id) && !here.has(id) && movedIn(base, yaml, id))) {
+    if (movedIn(base, yaml, new Set(yaml.filter((id) => had.has(id) && !here.has(id))))) {
       conflicts.push({ at, kind: 'changed', base: base.filter((id) => there.has(id)), yaml: yaml.filter((id) => had.has(id)), now: current });
       return [...held];
     }
@@ -187,7 +210,7 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
     const order = withRuns(held, runsBetween(before, yaml.filter((id) => kept.has(id) || (come.has(id) && !here.has(id)))), true);
     const stands = new Set([...wanted, ...come]);
     const [asked, got] = [yaml, order].map((ids) => ids.filter((id) => stands.has(id)));
-    const misplaced = [...come].some((id) => !same(ahead(asked, id), ahead(got, id)));
+    const misplaced = displaced(asked, got, come);
     if ((reordered && !same(current, before)) || misplaced) conflicts.push({ at, kind: 'changed', base: before, yaml: asked, now: current });
     return order;
   }
@@ -294,7 +317,8 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
     const [listed, asked] = [was, edited].map((doc) => doc.listOrder?.[list] ?? []);
     const gone = asked.filter((id) => !present.has(id) && inYaml.has(id));
     const [before, wanted, current] = [was, edited, now].map((doc) => (doc.listOrder?.[list] ?? []).filter((id) => present.has(id)));
-    const moved = gone.some((id) => !listed.includes(id) || movedIn(listed, asked, id));
+    const then = new Set(listed);
+    const moved = gone.some((id) => !then.has(id)) || movedIn(listed, asked, new Set(gone));
     if (!moved && (same(wanted, before) || same(wanted, current))) continue;
     if (!moved && same(current, before)) listOrder[list] = wanted;
     else conflicts.push({ at: `listOrder.${list}`, kind: 'changed', base: moved ? listed : before, yaml: moved ? asked : wanted, now: current });

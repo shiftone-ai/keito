@@ -18,7 +18,14 @@ const plain = (rows: Fields): Fields =>
   JSON.parse(JSON.stringify(rows, (key, v) => (typeof v === 'number' && !Number.isFinite(v) ? refuse('invalid', key, '数を書いてください（.inf と .nan は使えません）') : v)));
 
 /** A board as its YAML reads: every value as it is stored. */
-export const asRead = (doc: Doc): Doc => fromRows(plain(toRows(doc, true)), withSignalsDefined(doc), false, true);
+export function asRead(doc: Doc): Doc {
+  const unshare = shareIds(doc.id);
+  try {
+    return fromRows(plain(toRows(doc, true)), withSignalsDefined(doc), false, true);
+  } finally {
+    unshare();
+  }
+}
 
 /** The board `root`, a YAML edited from `base`, says: every item of it as written, or it is refused. `was`: `base` as its own YAML reads. */
 export function readEdited(root: Fields, base: Doc, was: Doc, newId: () => string): Doc {
