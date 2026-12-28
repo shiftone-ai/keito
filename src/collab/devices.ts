@@ -154,6 +154,19 @@ function runOn(software: YMap, key: string): void {
   software.delete('ip');
 }
 
+function putRecord(devices: YMap, key: string, name: string, valueOf: (k: Particular | 'runsOn') => unknown): void {
+  const record = new Y.Map<unknown>();
+  devices.set(key, record);
+  record.set('text', new Y.Text(name));
+  for (const k of [...SHARED, 'runsOn'] as const) {
+    const v = valueOf(k);
+    if (isString(v)) record.set(k, v);
+  }
+}
+
+/** Put a shared device in the project under `key`, with the name and particulars of `device` and what it runs on. */
+export const putSharedDevice = (ydoc: Y.Doc, key: string, device: DeviceNode): void => putRecord(sharedDevices(ydoc), key, device.text, (k) => device[k]);
+
 /**
  * The key of the shared device the device at `at` is placed from; when it has none yet, the key of a
  * new shared device made of its name and particulars (which writeLink places it from). Null when it
@@ -170,13 +183,7 @@ export function shareKey(ydoc: Y.Doc, at: DeviceAt): string | null {
   // once placed from (unlinked since) keeps that one.
   const named = `${at.board}/${at.node}`;
   const key = devices.has(named) ? uuid() : named;
-  const record = new Y.Map<unknown>();
-  devices.set(key, record);
-  record.set('text', new Y.Text(textOf(node.get('text'))));
-  for (const k of [...SHARED, 'runsOn']) {
-    const v = node.get(k);
-    if (isString(v)) record.set(k, v);
-  }
+  putRecord(devices, key, textOf(node.get('text')), (k) => node.get(k));
   return key;
 }
 

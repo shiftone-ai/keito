@@ -10,6 +10,7 @@ import type { PictureStore } from './pictureStore';
 import { pictureSweep } from './pictureSweep';
 import { revisionKeeper } from './revisionKeeper';
 import { revisionRoutes } from './revisionRoutes';
+import { startRoutes } from './startRoutes';
 import type { CollabStore } from './store';
 
 /**
@@ -71,6 +72,8 @@ function watchAccess(hocuspocus: Hocuspocus, store: CollabStore): () => void {
  * boards' history itself, once a board's editing has paused for `settleMs` (see revisionKeeper.ts),
  * and gives it over HTTP (see revisionRoutes.ts); the clients of a project are told of each change of
  * it. An editor's client has a board restored from it on its connection, as it commits its edits.
+ * A project prepared to be started from the boards of someone's machine is started over HTTP too,
+ * once (see startRoutes.ts).
  */
 export function collabServer(store: CollabStore, options: { port: number; address?: string; pictures: PictureStore; keepUnusedMs: number; settleMs?: number }): Server {
   let unwatch = (): void => {};
@@ -80,6 +83,7 @@ export function collabServer(store: CollabStore, options: { port: number; addres
   const keeper = revisionKeeper(store, (project, board) => server.hocuspocus.documents.get(project)?.broadcastStateless(writeRevised(board)), options.settleMs);
   const answerRevisions = revisionRoutes(store, keeper);
   const answerCommands = commandRoutes(store, () => server.hocuspocus);
+  const answerStart = startRoutes(store, options.pictures);
 
   function editDenial(connection: Connection): Denial | null {
     const access = authorize(store, admitted(connection).invite, connection.document.name, 'edit');
@@ -189,7 +193,7 @@ export function collabServer(store: CollabStore, options: { port: number; addres
 
     async onRequest({ request, response }) {
       // Rejected with nothing once answered: Hocuspocus answers every request it is handed back with a welcome.
-      if ((await answerPictures(request, response)) || (await answerRevisions(request, response)) || (await answerCommands(request, response))) throw null;
+      if ((await answerPictures(request, response)) || (await answerRevisions(request, response)) || (await answerCommands(request, response)) || (await answerStart(request, response))) throw null;
     },
 
     async onDestroy() {

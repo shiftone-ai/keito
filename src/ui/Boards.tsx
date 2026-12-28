@@ -117,6 +117,7 @@ export function BoardsPanel() {
     const here: BoardInfo = { id: doc.id, title: doc.meta.title, updated: Date.now(), project: doc.meta.project || undefined, kind: doc.kind };
     return [here, ...boards.filter((b) => b.id !== doc.id)];
   }, [boards, collab, doc.id, doc.meta.title, doc.meta.project, doc.kind]);
+  const localOnScreen = collab ? null : doc.id;
   // The project of the board on screen, when it is one of this machine's.
   const mine = collab ? null : (doc.meta.project ?? NO_PROJECT);
   const projects = useMemo(() => {
@@ -292,15 +293,15 @@ export function BoardsPanel() {
               {shown.map((b) => (
                 <button
                   key={b.id}
-                  className={`board-card${b.id === doc.id ? ' on' : ''}`}
+                  className={`board-card${b.id === localOnScreen ? ' on' : ''}`}
                   onClick={() => {
-                    if (b.id !== doc.id) st().openBoard(b.id);
+                    if (b.id !== localOnScreen) st().openLocalBoard(b.id);
                     close();
                   }}
                 >
                   <b className={`kind-badge ${b.kind ?? 'system'}`}>{KINDS[b.kind ?? 'system']?.label ?? 'システム図'}</b>
                   <span className="title">{b.title}</span>
-                  <small>{b.id === doc.id ? '表示中' : when(b.updated)}</small>
+                  <small>{b.id === localOnScreen ? '表示中' : when(b.updated)}</small>
                 </button>
               ))}
               {!shown.length && !form && <p className="hint">この案件にはまだボードがありません。「＋ 新しいボード」から作れます。</p>}

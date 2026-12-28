@@ -66,6 +66,7 @@ const MESSAGES: Record<Reason, string> = {
   revoked: 'この共有案件への招待は取り消されました',
   deleted: 'この共有案件は削除されています',
   schema: 'サーバーの keito のバージョンでは開けない共有案件です',
+  waiting: 'この共有案件は、まだ共有が始まっていません',
   'read-only': '閲覧のみの招待では編集できません',
   mismatch: '同じ操作 ID で、内容の異なる変更が保存されています',
   unsupported: 'この操作には対応していません',

@@ -36,10 +36,11 @@ export type Answer = { type: 'saved'; op: string } | { type: 'failed'; op: strin
 /**
  * Why the server turns a client away, sent as the reason of the provider's authenticationFailed event:
  * `deleted`, the project has been deleted; `revoked`, the client's invite has been revoked; `schema`,
- * the project is of a form the client does not read; `no-access`, anything else (no invite for the
+ * the project is of a form the client does not read; `waiting`, the project is prepared and not
+ * started yet (see startProtocol.ts); `no-access`, anything else (no invite for the
  * project, or no such project: a client without an invite is not told which).
  */
-export type Refusal = 'deleted' | 'revoked' | 'schema' | 'no-access';
+export type Refusal = 'deleted' | 'revoked' | 'schema' | 'waiting' | 'no-access';
 
 /** What an invite lets its holder do with its project: see it as it changes, or edit it too. */
 export type Role = 'viewer' | 'editor';

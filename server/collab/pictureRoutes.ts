@@ -47,7 +47,7 @@ export function pictureRoutes(store: CollabStore, pictures: PictureStore, arrive
     }
     if (createHash('sha256').update(bytes).digest('hex').slice(0, 24) !== hashOf(name)) return answer(response, 400, 'mismatch');
     // Checked again once the bytes are in: an invite revoked while they came keeps nothing.
-    if (!admit(request, response, project, name, 'edit')) return;
+    if (!admit(request, response, project, name, 'bring')) return;
     const outcome = await pictures.put(project, name, bytes);
     if (outcome !== 'stored' && outcome !== 'known') {
       console.warn(`[keito-collab] ${project}: picture ${name} refused (${outcome})`);
@@ -90,7 +90,7 @@ export function pictureRoutes(store: CollabStore, pictures: PictureStore, arrive
         answer(response, 400, 'malformed');
         return true;
       }
-      if (!admit(request, response, project, name, request.method === 'PUT' ? 'edit' : 'view')) return true;
+      if (!admit(request, response, project, name, request.method === 'PUT' ? 'bring' : 'view')) return true;
       await (request.method === 'PUT' ? put(request, response, project, name) : get(response, project, name));
     } catch (e) {
       console.error(`[keito-collab] ${project}: picture ${name} not ${request.method === 'PUT' ? 'stored' : 'read'}: ${e instanceof Error ? e.message : String(e)}`);
