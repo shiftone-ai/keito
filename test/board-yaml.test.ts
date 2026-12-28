@@ -133,6 +133,12 @@ describe('a shared board as YAML', () => {
     expect(() => plan(yaml, base)).toThrow('malformed: command.yaml.cables[3].id');
   });
 
+  it('refuses an alias, which says more than is written', () => {
+    const base = board();
+    const yaml = writeBoardYaml(base, 'base');
+    expect(() => plan(`${yaml}\nshapes:\n  - &a { shape: rect, text: x, pos: [0, 0], size: [9, 9] }\n  - *a\n`, base)).toThrow('malformed: command.yaml');
+  });
+
   it('refuses a cable added without the port it goes in, and one left on a port its device no longer lists', () => {
     const base = board();
     const yaml = writeBoardYaml(base, 'base');
