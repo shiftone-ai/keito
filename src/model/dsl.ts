@@ -290,6 +290,7 @@ export function toRows(doc: Doc, withIds = false): Record<string, unknown> {
       if (e.arrow !== 'end') o.arrow = e.arrow;
       maybe(o, 'color', e.color, !!e.color);
       if (e.dash != null) o.dash = e.dash;
+      maybe(o, 'tag', e.tag, false);
       if (e.labelAt != null) o.labelAt = e.labelAt;
       maybe(o, 'route', e.route?.map((p) => [r(p.x), r(p.y)]), !!e.route?.length);
       maybe(o, 'tidied', whether(e.tidied, !!e.route?.length && e.tidied));
@@ -660,6 +661,7 @@ function readRows(root: unknown, prev: Doc, relayout: boolean, withIds: boolean)
     if (v.arrow === 'none' || v.arrow === 'both') e.arrow = v.arrow;
     if (HEX.test(str(v.color)) || (withIds && v.color === '' && held?.color === '')) e.color = str(v.color);
     if (typeof v.dash === 'boolean') e.dash = v.dash;
+    if (withIds && typeof v.tag === 'boolean') e.tag = v.tag;
     if (typeof v.labelAt === 'number') e.labelAt = within(v.labelAt, 0.04, 0.96);
     // Hand-placed bends, as for cables (and dropped the same way by a fresh layout).
     const bends = relayout ? [] : arr(v.route).map((p) => nums(p, 2)).filter((p): p is number[] => !!p);

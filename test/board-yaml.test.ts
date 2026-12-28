@@ -2,7 +2,7 @@ import { parse, stringify } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { planYaml, readYamlRoot, writeBoardYaml } from '../src/collab/boardYaml';
 import type { CommandRefusal } from '../src/collab/commandRefusal';
-import { fromYaml } from '../src/model/dsl';
+import { fromYaml, toYaml } from '../src/model/dsl';
 import type { DeviceNode, Doc } from '../src/model/types';
 import { blank } from './helpers';
 
@@ -394,7 +394,7 @@ describe('a shared board as YAML', () => {
       k: { devices: false },
       i: { under: false, opacity: 0, captionAt: 'bottom', fontSize: 0 },
       c: { cableId: '', spec: '', maker: '', model: '', url: '', color: '', fontSize: 0, labelAt: 0, dash: false, showId: false, showLength: false, showProtocol: false, stacked: false, tag: false, route: [], tidied: false },
-      f: { color: '', fontSize: 0, labelAt: 0, dash: false, stacked: false, route: [], tidied: false },
+      f: { color: '', fontSize: 0, labelAt: 0, dash: false, stacked: false, tag: false, route: [], tidied: false },
     };
     const held = <T extends { id: string }>(x: T): T => ({ ...x, ...optional[x.id] });
     const base: Doc = { ...doc, nodes: doc.nodes.map(held), edges: doc.edges.map(held) };
@@ -410,6 +410,16 @@ describe('a shared board as YAML', () => {
         const { nodes, edges } = plan(stringify(root), base).drawing;
         expect(([...nodes, ...edges].find((x) => x.id === id) as unknown as Record<string, unknown>)[key], `${id}.${key}`).toBeUndefined();
       }
+  });
+
+  it('shows the tag a cable made a flow still has, to be taken off, and only in the YAML of a shared board', () => {
+    const doc = fromYaml('shapes: [{ id: a, pos: [0, 0] }, { id: b, pos: [300, 0] }]\nflows: [{ id: f, from: a, to: b }]', blank());
+    const base: Doc = { ...doc, edges: doc.edges.map((e) => ({ ...e, tag: true })) };
+    const yaml = writeBoardYaml(base, 'base');
+    expect(parse(yaml).flows[0]).toHaveProperty('tag', true);
+    for (const edited of [yaml.replace('tag: true', 'tag: null'), yaml.replace(/ {4}tag: true\n/, '')]) expect(plan(edited, base).drawing.edges[0].tag).toBeUndefined();
+    expect(toYaml(base)).toBe(toYaml(doc));
+    expect(fromYaml(toYaml(doc).replace('flows:\n  - id: f\n', 'flows:\n  - id: f\n    tag: true\n'), doc).edges[0].tag).toBeUndefined();
   });
 
   it('refuses a number out of its range, and one that is none', () => {
