@@ -45,11 +45,11 @@ export function writeListOrder(maps: readonly YMap[], lists: ReadonlyMap<string,
   if (!lists.size) return;
   const entry = (id: string): YMap | undefined => maps.map((map) => map.get(id)).find((e): e is YMap => e instanceof Y.Map);
   const held = placesOf(maps);
-  for (const [list, { reset, moves }] of lists) {
+  for (const [list, { reset, off, moves }] of lists) {
     const places = held.get(list) ?? new Map<string, number>();
-    if (reset) {
-      for (const id of places.keys()) entry(id)?.delete(key(list));
-      places.clear();
+    for (const id of reset ? [...places.keys()] : off) {
+      entry(id)?.delete(key(list));
+      places.delete(id);
     }
     placeRuns(places, moves, (id) => !!entry(id), (id, place) => entry(id)!.set(key(list), place));
   }

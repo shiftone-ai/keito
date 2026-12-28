@@ -57,7 +57,7 @@ function putStartedBoard(ydoc: Y.Doc, board: Doc): void {
   const edit = noEdit();
   edit.add = board.nodes.map((node) => ({ node, back: false }));
   edit.lines.add = board.edges;
-  edit.lists = new Map(Object.entries(board.listOrder ?? {}).map(([list, ids]) => [list, { reset: false, moves: [{ ids: [...new Set(ids)], after: null, before: null }] }]));
+  edit.lists = new Map(Object.entries(board.listOrder ?? {}).map(([list, ids]) => [list, { reset: false, off: [], moves: [{ ids: [...new Set(ids)], after: null, before: null }] }]));
   writeEdit({ nodes: boardNodes(ydoc, board.id)!, lines: boardLines(ydoc, board.id)! }, edit);
   putSettings(boardEntries(ydoc).get(board.id) as YMap, board);
 }
