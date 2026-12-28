@@ -214,6 +214,17 @@ describe('sharing a project of this machine', () => {
     expect(textOf(a.shared().get('board-free')).filter((t) => t === '失敗のあとの編集')).toHaveLength(1);
   });
 
+  it('says so and shares nothing when the board on screen can no longer be read', async () => {
+    const boards = project();
+    const join = prepared();
+    const a = await page(boards);
+    await a.open('board-free');
+    a.disk.kept.delete('board-free');
+    expect(await a.session.shareProject(join)).toBe(false);
+    expect(said.at(-1)).toContain('ボード「配置」を読み込めません');
+    expect(waits(join)).toBe(true);
+  });
+
   it('starts nothing and stays on screen when it is called off, or another board opened, while the pictures are sent', async () => {
     const real = globalThis.fetch;
     const elsewhere = { ...blank('elsewhere'), meta: { title: '別のボード', project: '別の案件' } };
