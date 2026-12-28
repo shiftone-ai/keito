@@ -54,6 +54,8 @@ export interface Backend {
   /** Write a board as the page closes: no answer is waited for. `base` as for save. */
   exitSave(doc: Doc, base?: number): void;
   list(): Promise<BoardInfo[]>;
+  /** The folders of the boards left out of `list` because their board.json cannot be read. */
+  unreadable(): Promise<string[]>;
   load(id: string): Promise<Doc | null>;
   /**
    * Store a board. On disk the write is checked against the version the board was read at, and
@@ -245,6 +247,7 @@ export const local: Backend = {
       const doc = localLoad(b.id);
       return doc ? { ...b, project: doc.meta.project || undefined, kind: doc.kind } : b;
     }),
+  unreadable: async () => [],
   load: async (id) => localLoad(id),
   // localStorage holds roughly 5 MB per site: history and deleted boards make way for the board
   // itself (see freeRoom); it throws only when the board alone does not fit.
@@ -360,6 +363,7 @@ function serverBackend(): Backend {
       void fetch(`${API}/${doc.id}`, { method: 'PUT', keepalive: true, headers, body }).catch(() => {});
     },
     list: async () => ((await (await ok(await fetch(API))).json()) as BoardInfo[]).map((b) => ({ ...b, kind: boardKind(b.kind) })),
+    unreadable: async () => (await ok(await fetch('/api/unreadable'))).json(),
     load: async (id) => {
       const res = await fetch(`${API}/${id}`);
       if (res.status === 404) return null;
@@ -449,6 +453,8 @@ async function reach(): Promise<Backend> {
 /** URL a picture is displayed from. `asset:` sources live in the board's folder. */
 export const assetUrl = (boardId: string | undefined, src: string): string =>
   src.startsWith('asset:') && boardId && current ? current.assetUrl(boardId, src) : src;
+
+export const unreadableBoards = async (): Promise<string[]> => (current ? current.unreadable() : []);
 
 /** Move embedded pictures (data URLs) out of the board into its asset folder. */
 export async function externalize(doc: Doc, backend: Backend): Promise<Doc> {
