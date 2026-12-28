@@ -23,7 +23,8 @@ function refusingUnreadable<T>(read: () => T): T {
     return read();
   } catch (e) {
     if (e instanceof CommandRefusal) throw e;
-    throw new CommandRefusal('malformed', 'command.yaml', { detail: e instanceof Error ? e.message : String(e) });
+    const detail = e instanceof ReferenceError ? 'エイリアス（*名前）は使えません。内容をそのまま書いてください' : e instanceof Error ? e.message : String(e);
+    throw new CommandRefusal('malformed', 'command.yaml', { detail });
   }
 }
 
