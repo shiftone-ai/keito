@@ -76,6 +76,7 @@ export function versionedDisk(boards: Doc[]) {
         for (const [hear, window] of watchers) if (window !== backend) setTimeout(() => watchers.has(hear) && hear({ id: doc.id, serial }), 120);
       },
       remove: async (id) => void kept.delete(id),
+      unreadable: async () => [],
       trash: async () => [],
       restore: async () => '',
       putAsset: async (_, d) => d,

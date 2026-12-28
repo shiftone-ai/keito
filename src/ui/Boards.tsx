@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { type BoardKind, KINDS, KIND_ORDER } from '../model/kinds';
 import { deletedBoards, restoreBoard, startBoard, useStore } from '../model/store';
-import type { BoardInfo, TrashedBoard } from '../platform/storage';
+import { type BoardInfo, type TrashedBoard, unreadableBoards } from '../platform/storage';
 import { composing } from './keys';
 import { SharedProjectBoards } from './SharedBoards';
 
@@ -67,6 +67,39 @@ function Trash({ done }: { done: () => void }) {
   );
 }
 
+function UnreadableBoards() {
+  const boards = useStore((s) => s.boards);
+  const shared = useStore((s) => !!s.collab);
+  const [folders, setFolders] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let stale = false;
+    unreadableBoards().then(
+      (found) => {
+        if (stale) return;
+        setFolders(found);
+        setError('');
+      },
+      (e: unknown) => {
+        if (!stale) setError(e instanceof Error ? e.message : String(e));
+      },
+    );
+    return () => void (stale = true);
+  }, [boards]);
+  if (error) return <p className="error unreadable">読み込めないボードを確認できませんでした: {error}</p>;
+  if (!folders.length) return null;
+  return (
+    <div className="error unreadable" role="status">
+      {shared && 'この端末に、'}読み込めないボードが {folders.length} 件あります（フォルダ名）
+      <ul>
+        {folders.map((folder) => (
+          <li key={folder}>{folder}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * Projects and their boards. Boards are grouped by their project (案件名); each says what kind it
  * is. A new board is made here by choosing its kind, and a project can be renamed for all its
@@ -116,6 +149,7 @@ export function BoardsPanel() {
           <h2>ボード一覧</h2>
           <button onClick={close}>×</button>
         </header>
+        <UnreadableBoards />
         <div className="modal-body cols">
           <div className="col side projects">
             <h4>案件</h4>

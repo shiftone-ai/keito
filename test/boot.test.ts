@@ -24,6 +24,7 @@ describe('starting on a folder whose boards cannot be read', () => {
       },
       save: async (doc: { meta: { title: string } }) => void saved.push(doc.meta.title),
       remove: async () => {},
+      unreadable: async () => [],
       trash: async () => [],
       restore: async () => '',
       putAsset: async (_: string, d: string) => d,
