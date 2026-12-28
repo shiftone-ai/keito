@@ -62,7 +62,7 @@ describe('renaming a project whose boards take a while to write', () => {
     expect([p.project('bbb'), p.project('ccc')]).toEqual(['Q', 'Q']);
   });
 
-  it('writes a shared device edited just before its board is deleted to all the others or none', async () => {
+  it('writes a shared device edited just before its board is deleted to all the others', async () => {
     const p = await project(['aaa', 'bbb', 'ccc', 'ddd'], 300);
     open.push(p.session);
     p.state().renameProject('P', 'Q');
@@ -71,7 +71,7 @@ describe('renaming a project whose boards take a while to write', () => {
     p.state().deleteBoard('aaa');
     await vi.advanceTimersByTimeAsync(6000);
     expect(p.state().doc.id).toBe('bbb');
-    expect(new Set(['bbb', 'ccc', 'ddd'].map((id) => p.device(id).text)).size).toBe(1);
+    expect(['bbb', 'ccc', 'ddd'].map((id) => p.device(id).text)).toEqual(['new', 'new', 'new']);
   });
 
   it.each([

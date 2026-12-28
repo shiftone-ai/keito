@@ -773,12 +773,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     void run(async (b) => {
       if (onScreen()) save.cancel();
       lock();
-      const removal = { id, done: b.remove(id) };
+      const sending = onScreen() && (unsent.size > 0 || othersInFlight > 0);
+      const removal = { id, sending, done: sending ? sendBeforeRemoval().then(() => b.remove(id)) : b.remove(id) };
       removing = removal;
       try {
         await removal.done;
       } catch (e) {
         if (useStore.getState().deleting === id) set({ deleting: null });
+        if (onScreen()) {
+          reconcile();
+          const { doc } = useStore.getState();
+          if (doc !== save.stored()) void save.persist(doc);
+        }
         throw e;
       } finally {
         if (removing === removal) removing = undefined;
@@ -802,8 +808,20 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     return true;
   }
 
+  async function sendBeforeRemoval(): Promise<void> {
+    const current = scope();
+    await othersWritten;
+    while (current() && reading === 'pending') await readProject();
+    if (current()) await beforeFlush();
+    const s = useStore.getState();
+    const others = fellows(s);
+    const project = catalog([s.doc, ...others]);
+    if (!current() || reading !== 'done' || editLost(s.doc, others) || others.some((d) => pull(d, project) !== d))
+      throw new Error('共有機材の変更をほかのボードに反映できていないため、ボードを削除しませんでした。');
+  }
+
   /** The deletion under way, for leaving its board to wait for. */
-  let removing: { id: string; done: Promise<void> } | undefined;
+  let removing: { id: string; sending: boolean; done: Promise<void> } | undefined;
   /** The board on screen, once deleted by the user here. */
   let removed: string | undefined;
 
@@ -1352,7 +1370,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function leave(): Promise<boolean> {
     commitOperation();
     const { doc } = useStore.getState();
-    if (removing?.id === doc.id && doc !== save.stored()) await removing.done.catch(() => {});
+    if (removing?.id === doc.id && (removing.sending || doc !== save.stored())) await removing.done.catch(() => {});
     if (removed === doc.id) return true;
     return target.saving.leave();
   }
