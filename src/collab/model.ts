@@ -6,10 +6,11 @@ import { readSettings } from './boardSettings';
 import { addBoard, boardEntries, boardLines, boardNodes, liveBoard, putBoard } from './boards';
 import { boardsShowing, sharedDevices } from './devices';
 import { type BoardEdit, noEdit } from './edits';
-import { type YMap, readInOrder, textOf } from './entries';
+import { type YMap, textOf } from './entries';
 import { readLines, writeLines } from './lines';
 import { readListOrder, writeListOrder } from './listOrder';
-import { nodeOf, writeNodes } from './nodes';
+import { writeNodes } from './nodes';
+import { leaveInPlace, pinMoved, readPinned } from './pins';
 import { validDrawing } from './valid';
 
 /**
@@ -93,7 +94,7 @@ export function boardDoc(ydoc: Y.Doc, boardId: string): Doc | null {
     kind: board.kind,
     meta: { title: board.title, project: projectTitle(ydoc) },
     ...readSettings(boardEntries(ydoc).get(boardId)),
-    nodes: nodes ? readInOrder(nodes, nodeOf) : [],
+    nodes: nodes ? readPinned(nodes) : [],
     edges: lines ? readLines(lines) : [],
   };
   const listOrder = readListOrder([nodes, lines].filter((map): map is YMap => !!map), new Set([...doc.nodes, ...doc.edges].map((x) => x.id)));
@@ -119,7 +120,9 @@ export interface BoardParts {
 
 /** Write an edit of a board into what it holds (within the caller's transaction): see writeNodes, writeLines and writeListOrder. */
 export function writeEdit(board: BoardParts, edit: BoardEdit): void {
+  leaveInPlace(board.nodes, edit);
   writeNodes(board.nodes, edit);
+  pinMoved(board.nodes, edit);
   writeLines(board.lines, edit.lines);
   writeListOrder([board.nodes, board.lines], edit.lists);
 }

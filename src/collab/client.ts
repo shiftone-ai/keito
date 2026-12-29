@@ -14,6 +14,7 @@ import { type PictureDevice, projectPictures } from './pictures';
 import { projectPresence } from './presence';
 import { type RestoreAnswer, type Role, readAccess, readAnswer, readArrival, readLetGo, readRestoreAnswer, readRevised, writeCommit, writeCredential, writeRestore } from './protocol';
 import { type LinkRefusal, refusalOf, refusalText } from './refusals';
+import { markPutBack } from './pins';
 import { planRestore } from './restore';
 import { projectRevisions, restoreFailureText } from './revisions';
 import { uuid } from '../model/ids';
@@ -359,6 +360,12 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
   /** A drawing edit that is sent as usual, with no board marked for undo (see tracked). */
   const outsideHistory = (write: () => void): void => ydoc.transact(write, drawing);
 
+  function stepping(board: string, step: () => void): void {
+    step();
+    const nodes = editing() ? boardNodes(ydoc, board) : null;
+    if (nodes) outsideHistory(() => markPutBack(nodes));
+  }
+
   void start();
 
   return {
@@ -442,10 +449,10 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
      * there or to the same nodes, stays. An edit whose nodes others have taken off is passed over.
      */
     undo(board: string): void {
-      if (editing()) tracked(board)?.history.undo();
+      if (editing()) stepping(board, () => tracked(board)?.history.undo());
     },
     redo(board: string): void {
-      if (editing()) tracked(board)?.history.redo();
+      if (editing()) stepping(board, () => tracked(board)?.history.redo());
     },
     steps(board: string): Steps {
       const h = editing() ? histories.get(board) : null;
@@ -460,7 +467,15 @@ export function joinProject(join: SharedJoin, device: DeviceStore | null = null,
     typeInto(board: string, at: TextAt, joins: boolean): TextSession | null {
       const parts = editing() ? tracked(board) : null;
       const session = parts && typeIntoBoard(ydoc, board, at, { origin: drawing, transact: (write) => draw(board, write), outsideHistory, history: parts.history, joins, editing });
-      return session && names.typing(session);
+      return (
+        session &&
+        names.typing({
+          ...session,
+          undo: () => stepping(board, session.undo),
+          redo: () => stepping(board, session.redo),
+          end: (keep) => (keep ? session.end(keep) : stepping(board, () => session.end(keep))),
+        })
+      );
     },
     /** Hold texts of a board to change them together (see HeldTexts): a step to undo of its own. Null when no longer editing the project. */
     holdTexts(board: string, ats: readonly TextAt[]): HeldTexts | null {

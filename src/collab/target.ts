@@ -1,3 +1,4 @@
+import { placePins } from '../model/comments';
 import { sameBoard, stillIn } from '../model/history';
 import { fitLegends } from '../model/legend';
 import { tabOrder } from '../model/kinds';
@@ -175,7 +176,8 @@ export function sharedTarget(projectId: string, project: SharedProject, host: Ho
    * whose ends others took off meanwhile), and each legend as tall as its rows.
    */
   function view(): Doc {
-    return fitLegends(validDrawing(withEdit(base, draft)));
+    const moved = new Set([...draft.add.map((x) => x.node.id), ...[...draft.set].flatMap(([id, change]) => ('x' in change ? [id] : []))]);
+    return fitLegends(placePins(validDrawing(withEdit(base, draft)), moved));
   }
 
   /** Put a board on screen as the project has it now, or the project with none (''). */

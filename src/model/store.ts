@@ -2082,7 +2082,6 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     // own board (or elsewhere) is another one: the second PC is not the first. A board that holds no
     // links to other boards (a shared project's, so far) would turn the whole paste away for one.
     const links = target.edits.takes('links');
-    const pins = target.edits.takes('pins');
     const project = s.doc.meta.project?.trim() ?? '';
     const same = links && copied.board !== s.doc.id && !!project && copied.project === project;
     const here = new Set(s.doc.nodes.map((n) => ('shared' in n ? n.shared : undefined)).filter(Boolean));
@@ -2093,7 +2092,6 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
       const unlinked = {
         ...('shared' in n && !keep ? { shared: undefined, sharedAt: undefined } : {}),
         ...('runsOn' in n && !links ? { runsOn: undefined } : {}),
-        ...('on' in n && !pins ? { on: undefined } : {}),
       };
       return { ...n, id, x: n.x + offset.x, y: n.y + offset.y, ...unlinked } as Node;
     });

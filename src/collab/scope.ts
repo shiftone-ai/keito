@@ -88,7 +88,7 @@ export const LINE_TEXTS = ['label', 'note'] as const;
 export type EditKind = Tool | 'typing' | 'rewriting' | 'copying' | 'restack' | 'settings' | 'images' | 'links' | 'tidy' | 'comments' | 'pins' | 'removing';
 
 /** What a shared board does not take yet. */
-const NOT_YET: ReadonlySet<EditKind> = new Set<EditKind>(['settings', 'tidy', 'pins']);
+const NOT_YET: ReadonlySet<EditKind> = new Set<EditKind>(['settings', 'tidy']);
 
 /** Whether the app runs in the desktop app, as main.tsx tells. */
 const inDesktopApp = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;

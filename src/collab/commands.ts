@@ -13,6 +13,7 @@ import { type Check, isNumber, isString, textOf } from './entries';
 import { endOf, isLineValue } from './lines';
 import { boardDoc, writeEdit } from './model';
 import { isNodeValue } from './nodes';
+import { followRewritten, pinMoved } from './pins';
 import { ATTRIBUTES, LINE_ATTRIBUTES } from './scope';
 import { textAt, textPlace, writeWhole } from './typing';
 
@@ -322,6 +323,8 @@ export function writeCommand(ydoc: Y.Doc, command: Command, uuid: string): void 
       for (const { line, at } of joined) signalOfAllowedLine(drawing, line, line.signal, `command.yaml.${at}`);
       change(drawing);
       for (const [at, text] of texts) writeText(ydoc, board, at, text);
+      pinMoved(nodes, editBetween(doc, { ...doc, ...drawing })!);
+      followRewritten(nodes, doc);
       const written = boardDoc(ydoc, board)!;
       change(inOrderOf(written, drawing), written);
       return checkApplied(read, doc, boardDoc(ydoc, board)!);
