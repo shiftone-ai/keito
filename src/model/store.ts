@@ -773,12 +773,18 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     void run(async (b) => {
       if (onScreen()) save.cancel();
       lock();
-      const removal = { id, done: b.remove(id) };
+      const sending = onScreen() && (unsent.size > 0 || othersInFlight > 0 || mayBeOnlyHere());
+      const removal = { id, sending, done: sending ? sendBeforeRemoval().then(() => b.remove(id)) : b.remove(id) };
       removing = removal;
       try {
         await removal.done;
       } catch (e) {
         if (useStore.getState().deleting === id) set({ deleting: null });
+        if (onScreen()) {
+          reconcile();
+          const { doc } = useStore.getState();
+          if (doc !== save.stored()) void save.persist(doc);
+        }
         throw e;
       } finally {
         if (removing === removal) removing = undefined;
@@ -802,8 +808,38 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
     return true;
   }
 
+  function mayBeOnlyHere(): boolean {
+    const s = useStore.getState();
+    return s.doc.nodes.some((n) => canShare(n) && n.shared) && (reading !== 'done' || behind(s).length > 0);
+  }
+
+  function behind(s: State): Doc[] {
+    const others = fellows(s);
+    const project = catalog([s.doc, ...others]);
+    return others.filter((d) => pull(d, project) !== d || editLost(s.doc, [d]));
+  }
+
+  async function sendBeforeRemoval(): Promise<void> {
+    const current = scope();
+    await othersWritten;
+    if (current() && reading === 'failed') await readProject();
+    while (current() && reading === 'pending') await readProject();
+    const read = useStore.getState();
+    if (current() && behind(read).length && !editLost(read.doc, fellows(read))) schedulePush();
+    if (current()) await beforeFlush();
+    const s = useStore.getState();
+    const left = behind(s);
+    if (current() && reading === 'done' && !left.length) return;
+    if (s.saving === 'conflict' || (s.saving !== 'gone' && editLost(s.doc, left)))
+      throw new Error('ほかの場所で更新されているため、ボードを削除しませんでした。先に上の「読み込む」か「この画面で上書き」を選んでください。');
+    const why = left.length
+      ? `共有機材の変更を${left.map((d) => `「${d.meta.title || '無題のボード'}」`).join('')}に反映できていないため`
+      : 'ほかのボードを読み込めず、共有機材の変更を反映できたか確認できないため';
+    throw new Error(`${why}、ボードを削除しませんでした。少し待ってからもう一度削除してください。`);
+  }
+
   /** The deletion under way, for leaving its board to wait for. */
-  let removing: { id: string; done: Promise<void> } | undefined;
+  let removing: { id: string; sending: boolean; done: Promise<void> } | undefined;
   /** The board on screen, once deleted by the user here. */
   let removed: string | undefined;
 
@@ -1352,7 +1388,7 @@ export function createEditSession(options: { page?: boolean; device?: DeviceStor
   async function leave(): Promise<boolean> {
     commitOperation();
     const { doc } = useStore.getState();
-    if (removing?.id === doc.id && doc !== save.stored()) await removing.done.catch(() => {});
+    if (removing?.id === doc.id && (removing.sending || doc !== save.stored())) await removing.done.catch(() => {});
     if (removed === doc.id) return true;
     return target.saving.leave();
   }
