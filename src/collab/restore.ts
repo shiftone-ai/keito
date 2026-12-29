@@ -11,6 +11,7 @@ import type { Restored } from './impact';
 import { writeListOrder } from './listOrder';
 import { boardDoc, writeEdit } from './model';
 import { onCopy } from './onCopy';
+import { putPins } from './pins';
 import { arrangePorts } from './ports';
 import { textPlace, writeWhole } from './typing';
 
@@ -112,9 +113,14 @@ function writeRestore(ydoc: Y.Doc, now: Doc, then: Doc): void {
   for (const n of wanted) if (n.type === 'device') arrangePorts(nodes.get(n.id) as YMap, idsOf(n.ports));
   writeListOrder([nodes, lines], listsAsThen(boardDoc(ydoc, now.id)!.listOrder, then.listOrder));
   for (const [at, text] of [...wanted.flatMap((n) => textsOf(n, kept.get(n.id))), ...then.edges.flatMap(lineTextsOf)]) writeWhole(textPlace(ydoc, now.id, at)!, text);
+  putPins(nodes, wanted);
 }
 
-const drawingPrint = (doc: Doc): string => fingerprint({ ...doc, meta: { title: '', project: '' } });
+function withoutPlace(n: Node, doc: Doc): Node {
+  return n.type === 'sticky' && n.on && doc.nodes.some((m) => m.id === n.on!.seq) ? { ...n, x: 0, y: 0 } : n;
+}
+
+const drawingPrint = (doc: Doc): string => fingerprint({ ...doc, meta: { title: '', project: '' }, nodes: doc.nodes.map((n) => withoutPlace(n, doc)) });
 
 /**
  * What restoring a board to what it was `then` makes of it as the project is now, and the edit that

@@ -81,6 +81,74 @@ export function changedPart(before: string, after: string): TextDelta {
   return deltaBetween(before, after, same + Math.max(0, after.length - before.length));
 }
 
+const MOST_COMPARED = 1_000_000;
+
+/** The lines two texts have in common, in order, as their places in each. */
+function linesKept(a: readonly string[], b: readonly string[]): [number, number][] {
+  const kept: [number, number][] = [];
+  const rest = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let x = a.length - 1; x >= 0; x--) for (let y = b.length - 1; y >= 0; y--) rest[x][y] = a[x] === b[y] ? rest[x + 1][y + 1] + 1 : Math.max(rest[x + 1][y], rest[x][y + 1]);
+  for (let x = 0, y = 0; x < a.length && y < b.length; ) {
+    if (a[x] === b[y]) kept.push([x++, y++]);
+    else if (rest[x + 1][y] >= rest[x][y + 1]) x++;
+    else y++;
+  }
+  return kept;
+}
+
+/** The change that turns `before` into `after` line by line, or null where no line tells what became of what; `untouched`: how much of the end is known to be kept. */
+function changedLines(before: string, after: string, untouched: number): TextDelta | null {
+  const [a, b] = [before, after].map((text) => `${text}\n`.split(/(?<=\n)/));
+  const most = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < most && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < most - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const [gone, come] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
+  if (gone.length * come.length > MOST_COMPARED) return null;
+  const kept = linesKept(gone, come);
+  const below = a.slice(a.length - end).join('').length - 1;
+  if (gone.length && come.length && !kept.length && gone.length !== come.length && untouched >= below) return null;
+
+  const out: TextOp[] = [];
+  let at = a.slice(0, start).join('').length;
+  let read = 0;
+  const replace = (old: string, now: string, whole: boolean): void => {
+    let from = at;
+    at += old.length;
+    if (at > before.length) {
+      if (!old || !now) from--;
+      const own = (part: string): string => (old && now ? part.slice(0, -1) : part && `\n${part.slice(0, -1)}`);
+      [old, now] = [own(old), own(now)];
+    }
+    const ops: TextDelta = whole ? [{ delete: old.length }, { insert: now }] : deltaBetween(old, now, 0);
+    for (const op of [{ retain: from - read }, ...ops]) push(out, op);
+    read = from + ops.reduce((n, op) => ('insert' in op ? n : n + lengthOf(op)), 0);
+  };
+  let [x, y] = [0, 0];
+  for (const [nextX, nextY] of [...kept, [gone.length, come.length]]) {
+    const [old, now] = [gone.slice(x, nextX), come.slice(y, nextY)];
+    if (old.length === now.length) old.forEach((line, k) => replace(line, now[k], false));
+    else replace(old.join(''), now.join(''), true);
+    at += gone[nextX]?.length ?? 0;
+    [x, y] = [nextX + 1, nextY + 1];
+  }
+  return out;
+}
+
+/**
+ * The change typed into a field that turns `before` into `after`: one stretch replaced, as in
+ * deltaBetween, or line by line where lines are put in place of others (a text pasted over a text).
+ */
+export function changeTyped(before: string, after: string, caret: number): TextDelta {
+  const one = deltaBetween(before, after, caret);
+  const start = one[0] && 'retain' in one[0] ? one[0].retain : 0;
+  const gone = one.reduce((n, op) => ('delete' in op ? n + op.delete : n), 0);
+  const come = one.reduce((text, op) => ('insert' in op ? text + op.insert : text), '');
+  const lines = !!gone && !!come && `${before.slice(start, start + gone)}${come}`.includes('\n');
+  return (lines && changedLines(before, after, before.length - start - gone)) || one;
+}
+
 /**
  * `delta` made to follow `first`, both made to the same text: the same change, made to the text
  * `first` turned it into. Where both put characters at one place, those of `first` stay before

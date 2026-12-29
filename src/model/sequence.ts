@@ -26,6 +26,7 @@ export interface SeqDiagram {
   title: string;
   participants: SeqParticipant[];
   items: SeqItem[];
+  spans: [number, number][];
   w: number;
   h: number;
 }
@@ -334,7 +335,16 @@ export function parseSequence(src: string): SeqDiagram {
   // Mermaid boxes group participants; their "end" closes the box, not a block.
   let boxes = 0;
   const lines = src.split('\n');
+  const starts = [0];
+  for (const line of lines) starts.push(starts.at(-1)! + line.length + 1);
+  const spans: [number, number][] = [];
+  let begun = 0;
+  const written = (upTo: number): void => {
+    if (items.length > spans.length) spans.push([starts[begun], starts[upTo] - 1]);
+    begun = upTo;
+  };
   for (let at = 0; at < lines.length; at++) {
+    written(at);
     // Accept what a Japanese IME tends to produce: ⇢ and → for arrows (before the text only: an
     // arrow in what is said stays as typed) and full-width spaces.
     const raw = lines[at].replace(/　/g, ' ');
@@ -419,11 +429,13 @@ export function parseSequence(src: string): SeqDiagram {
       if (last) items.push({ kind: 'msg', from: last.to, to: last.from, text: (num ? `${num}. ` : '') + (m[1] ?? ''), dashed: true, ...(num ? { num } : {}) });
     }
   }
+  written(lines.length);
   const n = Math.max(1, participants.length);
   const d: SeqDiagram = {
     title,
     participants,
     items,
+    spans,
     w: SEQ.padX * 2 + n * SEQ.col,
     h: SEQ.padTop + (title ? SEQ.titleH : 0) + SEQ.boxH + (items.length + 1) * SEQ.step,
   };

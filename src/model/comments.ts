@@ -1,5 +1,5 @@
 import { center, intersects, nodeRect } from './geometry';
-import { type SeqDiagram, parseSequence, seqBands, seqDescribe, seqFollow, seqSig } from './sequence';
+import { type SeqDiagram, parseSequence, seqBands, seqDescribe, seqFollow, seqLayout, seqScale, seqSig } from './sequence';
 import type { CommentPin, Doc, SequenceNode, StickyNode } from './types';
 
 /**
@@ -22,7 +22,7 @@ export function withoutComments(doc: Doc): Doc {
 const PIN_REACH = 60;
 
 /** The sequence diagram a sticky would be pinned to where it sits, and which of its items: the topmost diagram it overlaps or sits right beside, the row nearest its centre. */
-function pinAt(doc: Doc, s: StickyNode): { seq: SequenceNode; item: number; band: { y: number; h: number } } | null {
+function pinAt(doc: Pick<Doc, 'nodes'>, s: StickyNode): { seq: SequenceNode; item: number; band: { y: number; h: number } } | null {
   const r = nodeRect(s);
   const c = center(r);
   for (let i = doc.nodes.length - 1; i >= 0; i--) {
@@ -48,6 +48,11 @@ const sigOf = (seq: SequenceNode, i: number): string => {
   const d = parseSequence(seq.text);
   return seqSig(d, d.items[i]);
 };
+
+export function pinHere(doc: Pick<Doc, 'nodes'>, s: StickyNode): CommentPin | undefined {
+  const hit = pinAt(doc, s);
+  return hit ? { seq: hit.seq.id, item: hit.item, sig: sigOf(hit.seq, hit.item), dx: s.x - hit.seq.x, dy: s.y - hit.band.y } : undefined;
+}
 
 function bySig(d: SeqDiagram, on: CommentPin): number {
   const same = d.items.map((it, i) => (seqSig(d, it) === on.sig ? i : -1)).filter((i) => i >= 0);
@@ -80,10 +85,7 @@ export function pinComments(prev: Doc, next: Doc): Doc {
     // Only a move re-pins: a sticky growing with its text stays on what it was about.
     const moved = !was || was.type !== 'sticky' || was.x !== n.x || was.y !== n.y;
     if (moved) {
-      const hit = pinAt(next, n);
-      const on: CommentPin | undefined = hit
-        ? { seq: hit.seq.id, item: hit.item, sig: sigOf(hit.seq, hit.item), dx: n.x - hit.seq.x, dy: n.y - hit.band.y }
-        : undefined;
+      const on = pinHere(next, n);
       if (JSON.stringify(on) === JSON.stringify(n.on)) return n;
       changed = true;
       return { ...n, on };
@@ -104,6 +106,40 @@ export function pinComments(prev: Doc, next: Doc): Doc {
     return { ...n, x: seq.x + n.on.dx, y: band.y + n.on.dy, on: { ...n.on, item, sig: seqSig(d, d.items[item]) } };
   });
   return changed ? { ...next, nodes } : next;
+}
+
+export const samePin = (a: CommentPin | undefined, b: CommentPin | undefined): boolean => a?.seq === b?.seq && a?.dx === b?.dx && a?.dy === b?.dy;
+
+function rowAt(seq: SequenceNode, item: number): number | null {
+  const bands = seqBands(seq);
+  const last = bands.at(-1);
+  if (item < 0) return null;
+  if (item < bands.length) return bands[item].y;
+  return last ? last.y + seqLayout(seq.text, seq.w, seq.h, seqScale(seq.fontSize)).step : null;
+}
+
+const SAME_PLACE = 1e-6;
+
+export function placePins<T extends Pick<Doc, 'nodes'>>(doc: T, moved: ReadonlySet<string> = new Set()): T {
+  const diagrams = new Map(doc.nodes.flatMap((n): [string, SequenceNode][] => (n.type === 'sequence' ? [[n.id, n]] : [])));
+  let changed = false;
+  const nodes = doc.nodes.map((n) => {
+    if (n.type !== 'sticky') return n;
+    let next = n;
+    if (moved.has(n.id)) next = { ...n, on: pinHere(doc, n) };
+    else if (n.on) {
+      const seq = diagrams.get(n.on.seq);
+      const row = seq ? rowAt(seq, n.on.item) : null;
+      if (!seq && !n.on.lost) next = { ...n, on: { ...n.on, lost: true } };
+      if (seq && row !== null) {
+        const [x, y] = [seq.x + n.on.dx, row + n.on.dy];
+        if (Math.abs(x - n.x) > SAME_PLACE || Math.abs(y - n.y) > SAME_PLACE) next = { ...n, x, y };
+      }
+    }
+    changed ||= next !== n;
+    return next;
+  });
+  return changed ? { ...doc, nodes } : doc;
 }
 
 /** What a comment is about, in words: "起動シーケンス › 制御PC → SV: 再生開始", or that the item is gone. */

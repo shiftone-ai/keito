@@ -1,4 +1,5 @@
 import { parse } from 'yaml';
+import { samePin } from '../model/comments';
 import { toYaml } from '../model/dsl';
 import type { TextAt } from '../model/target';
 import type { DeviceNode, Doc, Edge, EdgeEnd, LegendNode, Node, Port } from '../model/types';
@@ -108,6 +109,16 @@ function movedIn(base: readonly string[], yaml: readonly string[], ids: Readonly
   return displaced(base.filter((x) => asked.has(x)), yaml.filter((x) => was.has(x)), ids);
 }
 
+function withoutFollowing(now: Doc, base: Doc): Doc {
+  const then = byId(base.nodes);
+  return { ...now, nodes: now.nodes.map((n) => {
+    const was = then.get(n.id);
+    return n.type === 'sticky' && was?.type === 'sticky' && n.on && samePin(n.on, was.on) ? { ...n, x: was.x, y: was.y, on: was.on } : n;
+  }) };
+}
+
+const followed = (n: Node | undefined, key: string): boolean => n?.type === 'sticky' && (key === 'on' || (!!n.on && PLACE.includes(key)));
+
 /** What is not the thing's own to tell: its ports are told one by one, its height is worked out. */
 const UNTOLD = new Set(['ports', 'h']);
 
@@ -145,6 +156,7 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
   let ports = 0;
   const newPortId = (): string => `p-${uuid}-${++ports}`;
   const was = asRead(base);
+  const still = withoutFollowing(now, base);
   const lineRows = lineRowsOf(root);
   const firstRow = new Map(lineRows.map(({ id }, i): [string, number] => [id, i]).reverse());
   const repeated = lineRows.findIndex(({ id }, i) => id && firstRow.get(id) !== i);
@@ -157,7 +169,7 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
   if (nameless) throw new CommandRefusal('required', `command.yaml.${nameless.at}.name`);
   const newPicture = rowsOf(root, 'images').find(({ id }) => !was.nodes.some((n) => n.type === 'image' && n.id === id));
   if (newPicture) throw new CommandRefusal('unsupported', `command.yaml.${newPicture.at}.src`);
-  const [edited, seen] = refusingUnreadable(() => [readEdited(root, base, was, newPortId), asRead(now)]);
+  const [edited, seen] = refusingUnreadable(() => [readEdited(root, base, was, newPortId), asRead(still)]);
   const conflicts: Conflict[] = [];
   const texts: YamlEdit['texts'] = [];
 
@@ -257,7 +269,7 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
     return (id) => ({ base: then.get(id)!, now: here.get(id)! });
   };
   const nodes = byId(now.nodes);
-  const changedNodes = things(was.nodes, edited.nodes, seen.nodes, storedIn(base.nodes, now.nodes), placeOf, taken, (three, stored) => {
+  const changedNodes = things(was.nodes, edited.nodes, seen.nodes, storedIn(base.nodes, still.nodes), placeOf, taken, (three, stored) => {
     const { base: b, yaml: e, now: n } = three;
     if (b.type !== e.type) throw new CommandRefusal('unsupported', `command.yaml.${placeOf(b)}.shape`);
     const own = ['text', ...(TEXTS[e.type] ?? [])];
@@ -334,7 +346,7 @@ export function planYaml(root: Fields, base: Doc, now: Doc, taken: (id: string) 
   return { read: { base: was, yaml: edited, now: seen }, drawing: { ...drawing, listOrder }, texts, joined: drawing.edges.filter((e) => joined.has(e.id)).map((line) => ({ line, at: rowOf.get(line.id)!.at })) };
 }
 
-const PARTS_APART = new Set(['id', 'ports', 'names']);
+const PARTS_APART = new Set(['id', 'ports', 'names', 'on']);
 
 /**
  * Refuses an edit the board did not come out of as written: `after`, the board with it, has what the
@@ -378,6 +390,7 @@ export function checkApplied({ base, yaml, now }: Three<Doc>, stored: Doc, after
   };
 
   items({ base: base.nodes, yaml: yaml.nodes, now: now.nodes }, got.nodes, placeOf, (x, key, three) => {
+    if (three.now && !askedOf(x.id, key) && followed(gotNodes.get(x.id), key)) return (gotNodes.get(x.id) as unknown as Fields)[key];
     if (x.type !== 'device' || !isParticular(key)) return merged(three, key);
     if (x.runsOn && (key === 'host' || key === 'ip')) return (gotNodes.get(x.id) as unknown as Fields)[key];
     const asked = twins(x).flatMap((id) => (askedOf(id, key) ? [{ id, ...askedOf(id, key)! }] : []));
@@ -440,6 +453,7 @@ export function checkApplied({ base, yaml, now }: Three<Doc>, stored: Doc, after
   const askedOfNode = askedIn(wasNodes, askedNodes);
   untouched(stored.nodes, after.nodes, (id) => placeOf(gotNodes.get(id)!), (id, key) => {
     const n = gotNodes.get(id);
+    if (followed(n, key)) return true;
     if (n?.type !== 'device' || !isParticular(key)) return askedOfNode(id, key);
     return (!!n.runsOn && (key === 'host' || key === 'ip')) || [id, ...twins(n)].some((x) => askedOfNode(x, key));
   });

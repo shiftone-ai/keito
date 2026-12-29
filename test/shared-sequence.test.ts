@@ -6,7 +6,7 @@ import { nodeRect } from '../src/model/geometry';
 import { allIds } from '../src/model/ids';
 import { makeNode } from '../src/model/presets';
 import { SEQUENCE_SAMPLE, parseSequence } from '../src/model/sequence';
-import type { Node, SequenceNode } from '../src/model/types';
+import type { Node, SequenceNode, StickyNode } from '../src/model/types';
 import { type TextField, type TextRange, bindField } from '../src/ui/typing';
 import { type RunningServer, seedData, startServer, storedEdits, until } from './collab';
 import { blank } from './helpers';
@@ -165,7 +165,7 @@ describe('a sequence diagram on a shared board', () => {
     expect(b.s().others.find((d) => d.id === added)?.nodes).toEqual(a.s().doc.nodes);
   });
 
-  it('is pasted from a board of this machine with the comment on it, which is pinned to nothing there', async () => {
+  it('is pasted from a board of this machine with the comment on it, pinned to the copy', async () => {
     const diagram = makeNode('sequence', 0, 0, new Set(), SEQUENCE_SAMPLE);
     const comment = makeNode('sticky', 100, 150, new Set(), '確認する');
     const { nodes } = pinComments(blank('local'), { ...blank('local'), nodes: [diagram, comment] });
@@ -177,7 +177,8 @@ describe('a sequence diagram on a shared board', () => {
     const b = await editor();
     await a.session.pasteClipboard();
     await until(() => b.s().doc.nodes.length === 3, 5_000, 'the copies to reach the other editor');
-    expect(b.s().doc.nodes.slice(1).map((n) => [n.type, n.text, 'on' in n])).toEqual([['sequence', SEQUENCE_SAMPLE, false], ['sticky', '確認する', false]]);
+    const [, copy, note] = b.s().doc.nodes;
+    expect([copy, note]).toMatchObject([{ type: 'sequence', text: SEQUENCE_SAMPLE }, { type: 'sticky', text: '確認する', on: { ...(nodes[1] as StickyNode).on, seq: copy.id } }]);
   });
 
   it('is left out of the board by the app before it was shared, and stays as it was whatever is edited there', async () => {

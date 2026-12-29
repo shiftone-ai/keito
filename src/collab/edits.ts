@@ -66,6 +66,7 @@ export const isNoEdit = (e: BoardEdit): boolean => isNoItems(e) && !e.ports.size
 const NODE_APART = new Set(['id', 'type', 'ports']);
 // A legend is as tall as its rows: each screen works it out, and no one edits it.
 const LEGEND_APART = new Set([...NODE_APART, 'h']);
+const STICKY_APART = new Set([...NODE_APART, 'on']);
 const ID = new Set(['id']);
 /** What of a board an edit of a shared board changes: anything else is a setting of the board. */
 const EDITED = new Set(['nodes', 'edges', 'listOrder']);
@@ -89,7 +90,7 @@ const holdsOnly = (x: object, kept: ReadonlySet<string>): boolean => Object.entr
 /** Whether a shared board keeps all that `node` holds. */
 function addable(node: Node): boolean {
   if (!isShared(node.type) || !holdable(node)) return false;
-  return holdsOnly(node, new Set<string>([...NODE_APART, 'x', 'y', 'w', 'h', 'text', ...ATTRIBUTES[node.type], ...(WRITTEN_ONCE[node.type] ?? []), ...(node.type === 'device' ? DEVICE_LINKS : [])]));
+  return holdsOnly(node, new Set<string>([...NODE_APART, 'x', 'y', 'w', 'h', 'text', ...ATTRIBUTES[node.type], ...(WRITTEN_ONCE[node.type] ?? []), ...(node.type === 'device' ? DEVICE_LINKS : []), ...(node.type === 'sticky' ? ['on'] : [])]));
 }
 
 /** Whether a shared board keeps all that a line holds. */
@@ -119,7 +120,7 @@ const RENAMED = new Set<string>([...ATTRIBUTES.device, 'text']);
 function nodeChange(from: Node, to: Node): Change | null {
   if (from.type !== to.type || !isShared(to.type) || !holdable(to)) return null;
   if (from.type === 'device' && to.type === 'device' && to.shared && from.shared === to.shared) return changeOf(from, to, RENAMED, NODE_APART);
-  return changeOf(from, to, new Set(ATTRIBUTES[to.type]), to.type === 'legend' ? LEGEND_APART : NODE_APART);
+  return changeOf(from, to, new Set(ATTRIBUTES[to.type]), to.type === 'legend' ? LEGEND_APART : to.type === 'sticky' ? STICKY_APART : NODE_APART);
 }
 const portChange = (from: Port, to: Port): Change | null => changeOf(from, to, PORT_EDITABLE, ID);
 const lineChange = (from: Edge, to: Edge): Change | null => changeOf(from, to, LINE_EDITABLE, ID);

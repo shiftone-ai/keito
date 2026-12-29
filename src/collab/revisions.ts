@@ -1,3 +1,4 @@
+import { placePins } from '../model/comments';
 import { fitLegends } from '../model/legend';
 import type { Doc, Revision } from '../model/types';
 import type { SharedJoin } from './client';
@@ -65,7 +66,7 @@ export function projectRevisions(join: SharedJoin, notify: () => void) {
   /** One state of `board` as the server keeps it; null for one no longer kept. */
   async function drawing(board: string, id: string): Promise<Doc | null> {
     try {
-      return (await ask<RevisionDrawing>(address(board, id), { headers })).drawing;
+      return placePins((await ask<RevisionDrawing>(address(board, id), { headers })).drawing);
     } catch (e) {
       if ((e as { reason?: string }).reason === 'missing') return null;
       throw e;

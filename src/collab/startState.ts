@@ -9,6 +9,7 @@ import { noEdit } from './edits';
 import type { YMap } from './entries';
 import { endOf } from './lines';
 import { boardDoc, putProject, writeEdit } from './model';
+import { putPins } from './pins';
 import { ATTRIBUTES, LINE_ATTRIBUTES, LINE_TEXTS, WRITTEN_ONCE, holdable, isShared } from './scope';
 import type { ProjectStart, StartDenial } from './startProtocol';
 
@@ -59,6 +60,7 @@ function putStartedBoard(ydoc: Y.Doc, board: Doc): void {
   edit.lines.add = board.edges;
   edit.lists = new Map(Object.entries(board.listOrder ?? {}).map(([list, ids]) => [list, { reset: false, off: [], moves: [{ ids: [...new Set(ids)], after: null, before: null }] }]));
   writeEdit({ nodes: boardNodes(ydoc, board.id)!, lines: boardLines(ydoc, board.id)! }, edit);
+  putPins(boardNodes(ydoc, board.id)!, board.nodes);
   putSettings(boardEntries(ydoc).get(board.id) as YMap, board);
 }
 
@@ -71,7 +73,8 @@ function nodeParts(n: Node, shared: ReadonlyMap<string, DeviceNode>): [string, u
   const { shared: key, runsOn } = n.type === 'device' ? n : {};
   const elsewhere = key ? FROM_SHARED : runsOn && shared.has(runsOn) ? FROM_HOST : new Set(['runsOn']);
   const values = n as unknown as Record<string, unknown>;
-  const keys = ['x', 'y', 'w', 'h', 'text', 'shared', ...ATTRIBUTES[n.type], ...(WRITTEN_ONCE[n.type] ?? [])].filter((k) => !elsewhere.has(k));
+  const place = n.type === 'sticky' && n.on ? [] : ['x', 'y'];
+  const keys = [...place, 'w', 'h', 'text', 'shared', ...ATTRIBUTES[n.type], ...(WRITTEN_ONCE[n.type] ?? [])].filter((k) => !elsewhere.has(k));
   const parts = keys.map((k): [string, unknown] => [k, values[k]]);
   if (n.type === 'device') parts.push(['ports', n.ports.map((p) => [p.id, p.name, p.side, p.signal])]);
   return parts.flatMap(([k, v]): [string, unknown][] => {
@@ -112,8 +115,7 @@ function assertHolds(ydoc: Y.Doc, boards: Doc[], shared: ReadonlyMap<string, Dev
 
 /**
  * The Yjs state a shared project starts in, made of the boards of a project of one machine under the
- * ids they have there. Throws a StartRefusal for what a shared project cannot hold whole. A comment's
- * pin to a sequence diagram, the boards' history and `sharedAt` are not among what it holds.
+ * ids they have there. Throws a StartRefusal for what a shared project cannot hold whole. The boards' history and `sharedAt` are not among what it holds.
  */
 export function startState(project: string, { title, boards }: ProjectStart): Uint8Array {
   const shared = sharedDevicesOf(boards);
