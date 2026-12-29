@@ -175,7 +175,7 @@ const CLEARED: Record<string, readonly string[]> = {
   sequences: ['size', 'fontSize'],
   images: ['under', 'opacity', 'caption', 'captionAt', 'fontSize'],
   cables: [...LABEL_KEYS, ...TEXT_KEYS, 'length', 'cableId', 'spec', 'arrow', 'tag', 'showId', 'showLength', 'showProtocol', 'tidied'],
-  flows: [...LABEL_KEYS, 'arrow', 'tidied'],
+  flows: [...LABEL_KEYS, 'arrow', 'tag', 'tidied'],
 };
 /** The values a board's YAML does not write out: what goes without says the same. */
 const UNWRITTEN: Record<string, Fields> = {
