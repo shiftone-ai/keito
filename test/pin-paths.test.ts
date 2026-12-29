@@ -7,10 +7,13 @@ import { noEdit } from '../src/collab/edits';
 import { boardDoc, seedProject, writeEdit } from '../src/collab/model';
 import { planRestore } from '../src/collab/restore';
 import { startState } from '../src/collab/startState';
-import { textPlace, writeWhole } from '../src/collab/typing';
+import { markPutBack } from '../src/collab/pins';
+import { textAt, textPlace, writeWhole } from '../src/collab/typing';
 import { pinComments } from '../src/model/comments';
-import { SEQUENCE_SAMPLE, seqBands } from '../src/model/sequence';
+import { SEQUENCE_SAMPLE, parseSequence, seqBands } from '../src/model/sequence';
+import type { TextDelta } from '../src/model/delta';
 import type { Doc, SequenceNode, StickyNode } from '../src/model/types';
+import { bindField } from '../src/ui/typing';
 import { blank } from './helpers';
 
 const BOARD = 'board';
@@ -35,6 +38,23 @@ function project() {
     put,
     memo: (id = 'memo') => read().nodes.find((n): n is StickyNode => n.id === id)!,
     write: (text: string) => ydoc.transact(() => writeWhole(textPlace(ydoc, BOARD, { id: SEQ, field: 'text' })!, text)),
+    undoing(edit: (source: Y.Text) => void) {
+      const source = textAt(textPlace(ydoc, BOARD, { id: SEQ, field: 'text' }))!;
+      const history = new Y.UndoManager(source);
+      ydoc.transact(() => edit(source));
+      history.undo();
+      ydoc.transact(() => markPutBack(boardNodes(ydoc, BOARD)!));
+      history.destroy();
+    },
+    paste(whole: string) {
+      const source = textAt(textPlace(ydoc, BOARD, { id: SEQ, field: 'text' }))!;
+      let text = source.toString();
+      const session = { value: () => source.toString(), edit: (delta: TextDelta) => source.applyDelta(delta as never[]), listen: () => () => {}, undo() {}, redo() {}, end() {} };
+      const typing = bindField({ read: () => ({ text, range: [text.length, text.length] }), write: () => {} }, session);
+      text = whole;
+      typing.input(false);
+      expect(source.toString()).toBe(whole);
+    },
     apply(base: Doc, edit: (yaml: string) => string) {
       const yaml = edit(writeBoardYaml(base, 'base'));
       ydoc.transact(() => writeCommand(ydoc, readCommand({ type: 'applyYaml', board: BOARD, yaml }, () => base), 'uuid'));
@@ -121,4 +141,46 @@ describe('where a comment pinned on a shared board is, whatever changes the boar
     p.apply(p.read(), (yaml) => yaml.replace(/^( *)A -> B: 0$/m, '$1A -> B: 準備\n$1A -> B: 0'));
     expect(p.memo().on).toMatchObject({ item: 3 });
   }, 20_000);
+
+  it('is on the item it was on, or says that is gone, once a source written elsewhere is pasted over the whole', () => {
+    const next = 'PC -> SV: 停止';
+    const source = SEQUENCE_SAMPLE.replace(LINE, `${LINE}\n${next}`);
+    const pasted = (whole: string) => {
+      const p = project();
+      p.write(source);
+      p.put(2);
+      p.paste(whole);
+      const { on } = p.memo();
+      return on!.lost ? null : parseSequence(whole).items[on!.item].text;
+    };
+    expect(pasted(source.replace(LINE, `PC -> SV: 準備\n${LINE}`).replace('再生中', '再生を開始'))).toBe('再生開始 (OSC)');
+    expect(pasted(source.replace(LINE, `PC -> PJ: 入力切替\n${LINE}`))).toBe('再生開始 (OSC)');
+    expect(pasted(source.replace(`${LINE}\n${next}`, `${next}\n${LINE}`))).toBe('再生開始 (OSC)');
+    expect(pasted(source.replace('再生開始 (OSC)', '頭出し').replace('再生中', '再生を開始'))).toBe('頭出し');
+    expect(pasted(source.replace(`${LINE}\n`, ''))).toBe(null);
+  });
+
+  it('leaves the lines below as they were when a source with one line changed is pasted over the whole', () => {
+    const p = project();
+    p.put(3);
+    const before = p.memo().on;
+    p.paste(SEQUENCE_SAMPLE.replace(LINE, 'PC -> SV: 頭出し'));
+    p.write(p.read().nodes.find((n): n is SequenceNode => n.id === SEQ)!.text.replace('note over SV: プリロード 3秒', 'note over SV: 待機'));
+    expect(p.memo().on).toMatchObject({ item: before!.item });
+    expect(p.memo().on?.lost).toBeUndefined();
+  });
+
+  it('says its item is gone, not on the next, when that is taken out after a change across both was undone', () => {
+    const p = project();
+    p.put(2);
+    const { text } = p.read().nodes.find((n): n is SequenceNode => n.id === SEQ)!;
+    p.undoing((source) => {
+      const at = text.indexOf('再生開始');
+      source.delete(at, text.indexOf('プリロード') - at);
+      source.insert(at, '停止');
+    });
+    expect(p.memo().on).toMatchObject({ item: 2 });
+    p.write(text.replace(`${LINE}\n`, ''));
+    expect(p.memo().on?.lost).toBe(true);
+  });
 });

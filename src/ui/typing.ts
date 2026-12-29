@@ -1,4 +1,4 @@
-import { type TextDelta, deltaBetween, mapIndex, rebase } from '../model/delta';
+import { type TextDelta, changeTyped, deltaBetween, mapIndex, rebase } from '../model/delta';
 import type { TextSession } from '../model/target';
 
 /** What of a field's text is selected: where the selection began and where it ends (the caret), one place for a caret alone. */
@@ -87,7 +87,7 @@ export function bindField(field: TextField, first: TextSession, on: TypingEvents
   function send(): void {
     const { text, range } = field.read();
     if (text === shown) return;
-    let change = deltaBetween(shown, text, range[1]);
+    let change = changeTyped(shown, text, range[1]);
     unseen = unseen.map((heard) => {
       const after = rebase(change, heard, true);
       change = rebase(heard, change, false);

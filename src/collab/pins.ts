@@ -169,8 +169,7 @@ export function markPutBack(nodes: YMap): void {
     if (!pin || !source || pin.item < 0) return;
     const span = spanOf(node as YMap, pin);
     const at = whereIs(source, span);
-    if (at && at[1] > at[0]) return;
     const back = [span, pin].map((s) => whereIs(source, s, true)).find((x) => x && x[1] > x[0]);
-    if (back) (node as YMap).set('again', { of: pin.from, ...spanAt(source, back) });
+    if (back && !same(back, at)) (node as YMap).set('again', { of: pin.from, ...spanAt(source, back) });
   });
 }
