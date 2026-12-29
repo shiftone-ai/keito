@@ -15,7 +15,10 @@ interface HeldPin extends Span, Pick<CommentPin, 'seq' | 'item' | 'sig' | 'dx' |
   y: number;
 }
 
-const HELD: Record<Exclude<keyof HeldPin, keyof Span>, Check> = { seq: isString, item: isNumber, sig: isString, dx: isNumber, dy: isNumber, x: isNumber, y: isNumber };
+const isWhole = (v: unknown): v is number => Number.isSafeInteger(v);
+const isCount = (v: unknown): v is number => isWhole(v) && v >= 0;
+
+const HELD: Record<Exclude<keyof HeldPin, keyof Span>, Check> = { seq: isString, item: isWhole, sig: isString, dx: isNumber, dy: isNumber, x: isNumber, y: isNumber };
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -40,7 +43,7 @@ function sourceOf(nodes: YMap, seq: string): Y.Text | null {
 function whereIs(source: Y.Text, { from, to }: Span, undone = false): [number, number] | null {
   const at = [from, to].map((end) => {
     const id = (end as { item?: { client?: unknown; clock?: unknown } } | null)?.item;
-    if (!isNumber(id?.client) || !isNumber(id?.clock)) return null;
+    if (!isCount(id?.client) || !isCount(id?.clock)) return null;
     const found = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(end), source.doc!, undone);
     return found?.type === source ? found.index : null;
   });
@@ -137,8 +140,11 @@ export function putPins(nodes: YMap, wanted: readonly Node[]): void {
   }
 }
 
+const MOST_COMPARED = 10_000_000;
+
 export function followRewritten(nodes: YMap, before: Doc): void {
   const was = new Map(before.nodes.map((n) => [n.id, n]));
+  let compared = 0;
   const now = readPinned(nodes);
   const diagrams = new Map(now.filter((n): n is SequenceNode => n.type === 'sequence').map((n) => [n.id, n.text]));
   for (const n of now.filter(isSticky)) {
@@ -146,6 +152,9 @@ export function followRewritten(nodes: YMap, before: Doc): void {
     const source = then?.type === 'sticky' && then.on && !then.on.lost && samePin(then.on, n.on) ? was.get(then.on.seq) : undefined;
     const text = source && diagrams.get(source.id);
     if (text === undefined || source?.type !== 'sequence') continue;
+    const cost = parseSequence(source.text).items.length * parseSequence(text).items.length;
+    if (compared + cost > MOST_COMPARED) continue;
+    compared += cost;
     const item = seqFollow(source.text, text, (then as StickyNode).on!.item);
     if (item < 0 || (item === n.on!.item && !n.on!.lost)) continue;
     const d = parseSequence(text);

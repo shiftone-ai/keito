@@ -98,4 +98,27 @@ describe('where a comment pinned on a shared board is, whatever changes the boar
     p.write(`PC -> PJ: 準備\n${SEQUENCE_SAMPLE}`);
     expect(p.memo()).toMatchObject({ x: 700, y: 20 });
   });
+
+  it('is read on its item or as one whose item is gone, never failing the board, when what is held of its pin is broken', () => {
+    const p = project();
+    p.put(2);
+    const node = boardNodes(p.ydoc, BOARD)!.get('memo') as Y.Map<unknown>;
+    const on = node.get('on') as Record<string, unknown>;
+    const nowhere = { from: null, to: null, sig: 'なし' };
+    const end = (client: number, clock: number) => ({ item: { client, clock }, assoc: 0 });
+    const client = (on.from as { item: { client: number } }).item.client;
+    for (const broken of [{ ...nowhere, item: 0.5 }, { ...nowhere, item: 1e9 }, { from: end(client, 0.5), to: end(client, 0.5) }, { from: end(client, -1), to: end(client, -1) }, { from: end(-1, 0), to: end(0.5, 1e12) }]) {
+      node.set('on', { ...on, ...broken });
+      expect(p.read().nodes.map((n) => n.id)).toEqual([SEQ, 'memo']);
+    }
+  });
+
+  it('stays on its item when a source too long to compare line by line is rewritten from YAML', () => {
+    const p = project();
+    const long = Array.from({ length: 30_000 }, (_, i) => `A -> B: ${i}`).join('\n');
+    p.write(long);
+    p.put(2);
+    p.apply(p.read(), (yaml) => yaml.replace(/^( *)A -> B: 0$/m, '$1A -> B: 準備\n$1A -> B: 0'));
+    expect(p.memo().on).toMatchObject({ item: 3 });
+  }, 20_000);
 });
